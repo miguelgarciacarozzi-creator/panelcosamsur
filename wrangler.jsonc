@@ -12,8 +12,8 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    // Si el inicio de sesión da error 1102 en el plan gratuito, baja este número a "10000"
-    "PBKDF2_ITER": "25000"
+   "PBKDF2_ITER": "25000",
+    "SETUP_KEY": "cosam2026"
   },
   "d1_databases": [
     {
