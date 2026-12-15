@@ -1,0 +1,19 @@
+{
+  "name": "panel-ventas-crmc",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "panel_ventas",
+      // Reemplaza por el id que te entrega:  npx wrangler d1 create panel_ventas
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
+}

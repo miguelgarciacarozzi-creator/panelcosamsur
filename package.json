@@ -1,0 +1,17 @@
+{
+  "name": "panel-ventas-crmc",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 execute panel_ventas --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute panel_ventas --remote --file=schema.sql",
+    "deploy": "wrangler deploy",
+    "test:e2e": "node scripts/test-e2e.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0",
+    "xlsx": "0.18.5"
+  }
+}
