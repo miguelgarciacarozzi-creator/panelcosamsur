@@ -1,6 +1,8 @@
 // Panel de ventas CRMC · API (Cloudflare Worker + D1)
 // Toda la seguridad por rol vive aquí: el navegador nunca recibe datos que su rol no puede ver.
 
+import { SCHEMA } from './schema.js';
+
 const ROLES = ['dev', 'admin', 'jefe', 'supervisor', 'vendedor'];
 const ROLE_LABEL = { dev: 'Desarrollador', admin: 'Administración', jefe: 'Jefe comercial', supervisor: 'Supervisor', vendedor: 'Vendedor' };
 const SESSION_DAYS = 7;
@@ -443,8 +445,21 @@ async function createUser(env, sess, b) {
   return { id: r.meta.last_row_id, username, name, role: b.role, password };
 }
 
+// ---------- esquema: las tablas se crean solas la primera vez ----------
+let schemaReady = null;
+function ensureSchema(env) {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'audit'").first();
+      if (!t) await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+    })().catch((e) => { schemaReady = null; throw e; });
+  }
+  return schemaReady;
+}
+
 // ---------- enrutador ----------
 async function handle(req, env) {
+  await ensureSchema(env);
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;

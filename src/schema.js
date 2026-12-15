@@ -1,0 +1,27 @@
+// Generado por scripts/gen-schema.mjs desde schema.sql. No editar a mano.
+export const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  username TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('dev','admin','jefe','supervisor','vendedor')),\n  vendor_code TEXT,\n  pass_hash TEXT NOT NULL,\n  salt TEXT NOT NULL,\n  active INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  last_login TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS sessions (\n  token_hash TEXT PRIMARY KEY,\n  user_id INTEGER NOT NULL,\n  view_as INTEGER,\n  created_at TEXT NOT NULL,\n  expires_at INTEGER NOT NULL\n)",
+  "CREATE TABLE IF NOT EXISTS login_attempts (\n  username TEXT PRIMARY KEY,\n  fails INTEGER NOT NULL DEFAULT 0,\n  locked_until INTEGER NOT NULL DEFAULT 0\n)",
+  "CREATE TABLE IF NOT EXISTS vendors (\n  code TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  kind TEXT NOT NULL DEFAULT 'vendedor' CHECK (kind IN ('vendedor','canal')),\n  supervisor_id INTEGER,\n  active INTEGER NOT NULL DEFAULT 1\n)",
+  "CREATE TABLE IF NOT EXISTS clients (\n  id TEXT PRIMARY KEY,\n  name TEXT,\n  rubro TEXT,\n  zona TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS sales_cd (\n  date TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  client_id TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  ncv REAL NOT NULL DEFAULT 0,\n  docs INTEGER NOT NULL DEFAULT 0,\n  lines INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (date, vendor_code, client_id)\n)",
+  "CREATE INDEX IF NOT EXISTS idx_cd_vendor ON sales_cd (vendor_code, date)",
+  "CREATE TABLE IF NOT EXISTS sales_vd (\n  date TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  ncv REAL NOT NULL DEFAULT 0,\n  docs INTEGER NOT NULL DEFAULT 0,\n  lines INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (date, vendor_code)\n)",
+  "CREATE TABLE IF NOT EXISTS sales_fd (\n  date TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  family TEXT NOT NULL,\n  brand TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (date, vendor_code, family, brand)\n)",
+  "CREATE INDEX IF NOT EXISTS idx_fd_vendor ON sales_fd (vendor_code, date)",
+  "CREATE TABLE IF NOT EXISTS stg_cd (\n  carga_id INTEGER NOT NULL,\n  date TEXT NOT NULL, vendor_code TEXT NOT NULL, client_id TEXT NOT NULL,\n  net REAL, ncv REAL, docs INTEGER, lines INTEGER\n)",
+  "CREATE INDEX IF NOT EXISTS idx_stg_cd ON stg_cd (carga_id)",
+  "CREATE TABLE IF NOT EXISTS stg_fd (\n  carga_id INTEGER NOT NULL,\n  date TEXT NOT NULL, vendor_code TEXT NOT NULL, family TEXT, brand TEXT, net REAL\n)",
+  "CREATE INDEX IF NOT EXISTS idx_stg_fd ON stg_fd (carga_id)",
+  "CREATE TABLE IF NOT EXISTS stg_cl (\n  carga_id INTEGER NOT NULL,\n  id TEXT, name TEXT, rubro TEXT, zona TEXT\n)",
+  "CREATE INDEX IF NOT EXISTS idx_stg_cl ON stg_cl (carga_id)",
+  "CREATE TABLE IF NOT EXISTS stg_vd (\n  carga_id INTEGER NOT NULL,\n  code TEXT, name TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS cargas (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  filename TEXT,\n  uploaded_by TEXT,\n  uploaded_at TEXT NOT NULL,\n  date_from TEXT,\n  date_to TEXT,\n  dates_json TEXT,\n  rows_src INTEGER,\n  net_total REAL,\n  last_partial INTEGER NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'borrador',\n  notes TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS metas (\n  period TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  amount REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (period, vendor_code)\n)",
+  "CREATE TABLE IF NOT EXISTS calendar (\n  date TEXT PRIMARY KEY,\n  weight REAL NOT NULL,\n  note TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
+  "CREATE TABLE IF NOT EXISTS contests (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  metric TEXT NOT NULL CHECK (metric IN ('net','avance','clients','family','brand')),\n  filter TEXT,\n  start_date TEXT NOT NULL,\n  end_date TEXT NOT NULL,\n  target REAL,\n  prize TEXT,\n  sellers_see_ranking INTEGER NOT NULL DEFAULT 0,\n  active INTEGER NOT NULL DEFAULT 1\n)",
+  "CREATE TABLE IF NOT EXISTS audit (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  at TEXT NOT NULL,\n  user_id INTEGER,\n  username TEXT,\n  action TEXT NOT NULL,\n  detail TEXT\n)",
+  "CREATE INDEX IF NOT EXISTS idx_audit_at ON audit (id DESC)"
+];

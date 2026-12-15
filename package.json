@@ -11,7 +11,7 @@
     "test:e2e": "node scripts/test-e2e.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0",
+    "wrangler": "^4.50.0",
     "xlsx": "0.18.5"
   }
 }

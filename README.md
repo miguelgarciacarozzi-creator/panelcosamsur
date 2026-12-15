@@ -12,22 +12,16 @@ Plataforma de venta diaria con cinco paneles según el rol. Corre en **Cloudflar
 
 Los permisos se aplican **en el servidor** (`src/worker.js`): un vendedor que intente pedir datos de otro recibe solo los suyos, aunque manipule la URL.
 
-## Instalación (una sola vez)
+## Instalación con GitHub + Cloudflare (una sola vez)
 
-Requisitos: Node 20+ y una cuenta de Cloudflare.
+1. **Base de datos:** en Cloudflare → *Almacenamiento y bases de datos* → **D1** → *Crear base de datos* con el nombre `panel_ventas`. Copia su **ID** (Database ID).
+2. **Pega el ID** en `wrangler.jsonc` (en GitHub: abre el archivo → lápiz ✏️ → reemplaza `PEGA-AQUI-EL-ID-DE-D1` → *Commit changes*).
+3. Verifica que `"name"` en `wrangler.jsonc` sea **idéntico** al nombre del Worker en Cloudflare (ahora: `panelcosamsur`). Si no coincide, la compilación falla.
+4. Cloudflare recompila solo al guardar el commit. Las **tablas se crean solas** la primera vez que se abre la plataforma; no hay que ejecutar SQL.
+5. En el Worker → *Configuración* → *Variables y secretos* → **Agregar** → tipo **Secreto**, nombre `SETUP_KEY`, valor una clave larga que inventes (sirve solo para crear el primer usuario) → *Implementar*.
+6. Abre la URL `https://panelcosamsur.<tu-subdominio>.workers.dev`: aparece **Primera instalación**. Ingresa la `SETUP_KEY`, tu nombre, usuario y clave: se crea el usuario **desarrollador**. Después, la instalación queda bloqueada.
 
-```bash
-npm install
-npx wrangler login
-npx wrangler d1 create panel_ventas        # copia el database_id que entrega en wrangler.jsonc
-npm run db:remote                          # crea las tablas
-npx wrangler deploy                        # publica el Worker (te dará una URL *.workers.dev)
-npx wrangler secret put SETUP_KEY          # inventa una clave larga; solo sirve para crear el primer usuario
-```
-
-Abre la URL: aparece **Primera instalación**. Ingresa la `SETUP_KEY`, tu nombre, usuario y clave: se crea el usuario **desarrollador**. Después de eso la instalación queda bloqueada.
-
-> Es un Worker nuevo (`panel-ventas-crmc`): no pisa tu panel actual `panel-inteligencia-comercial-v1`. Si prefieres usar GitHub, sube esta carpeta a un repositorio nuevo y conéctalo en *Workers & Pages → Create → Import a repository*; el paso de D1 y el secreto se hacen igual.
+> Si la compilación falla, abre *Despliegues → ver compilación* y revisa el último mensaje de error: casi siempre es el nombre del Worker (paso 3) o el ID de D1 (paso 2).
 
 ## Puesta en marcha (orden recomendado)
 
@@ -57,7 +51,6 @@ Desde ahí, cada día: **Cargar ventas** con el Excel actualizado. Puedes subir 
 
 ```bash
 cp .dev.vars.example .dev.vars
-npm run db:local
 npx wrangler dev --port 8799
 node scripts/test-e2e.mjs ruta/al/venta_diaria.xlsx   # más de 30 verificaciones de cálculo, permisos y cargas
 ```
@@ -66,6 +59,7 @@ node scripts/test-e2e.mjs ruta/al/venta_diaria.xlsx   # más de 30 verificacione
 
 ```
 src/worker.js        API, login y permisos por rol
+src/schema.js        tablas (generado desde schema.sql con scripts/gen-schema.mjs)
 schema.sql           tablas D1
 public/              interfaz (index.html, style.css, core.js, views-*.js, app.js)
 public/aggregate.js  agrega las 72 columnas del ERP a totales por día · vendedor · cliente
