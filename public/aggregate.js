@@ -26,7 +26,9 @@
     }
     var s = String(v).trim(), m;
     if ((m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s))) return m[1] + '-' + m[2] + '-' + m[3];
-    if ((m = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/.exec(s))) return m[3] + '-' + pad(+m[2]) + '-' + pad(+m[1]);
+    if ((m = /^(\d{4})(\d{2})(\d{2})$/.exec(s))) return m[1] + '-' + m[2] + '-' + m[3];
+    if ((m = /^(\d{4})\/(\d{2})\/(\d{2})/.exec(s))) return m[1] + '-' + m[2] + '-' + m[3];
+    if ((m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/.exec(s))) return m[3] + '-' + pad(+m[2]) + '-' + pad(+m[1]);
     return null;
   }
 
@@ -45,10 +47,13 @@
     return REQUIRED.filter(function (c) { return !set[c]; });
   }
 
-  function aggregate(rows) {
+  function createAggregator() {
     var cd = new Map(), fd = new Map(), clients = new Map(), vendors = new Map();
     var perDate = new Map(), docTypes = {}, seen = new Set();
-    var skipped = 0, dupes = 0, netTotal = 0, ncvTotal = 0, noClient = 0;
+    var skipped = 0, dupes = 0, netTotal = 0, ncvTotal = 0, noClient = 0, rowsN = 0;
+
+    function add(rows) {
+    rowsN += rows.length;
 
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -95,6 +100,9 @@
       p.lines++; p.net += net;
     }
 
+    }
+
+    function finish() {
     var dates = Array.from(perDate.values()).sort(function (x, y) { return x.date < y.date ? -1 : 1; });
     dates.forEach(function (d) { d.net = r2(d.net); });
 
@@ -121,13 +129,17 @@
       clients: Array.from(clients.values()),
       vendors: Array.from(vendors.entries()),
       summary: {
-        rows: rows.length, used: rows.length - skipped - dupes, skipped: skipped, dupes: dupes,
+        rows: rowsN, used: rowsN - skipped - dupes, skipped: skipped, dupes: dupes,
         net_total: r2(netTotal), ncv_total: r2(ncvTotal), doc_types: docTypes,
         low_days: lowDays, last_partial: lastPartial
       },
       warnings: warnings
     };
+    }
+    return { add: add, finish: finish };
   }
 
-  return { aggregate: aggregate, checkColumns: checkColumns, toISO: toISO, REQUIRED: REQUIRED, OPTIONAL: OPTIONAL };
+  function aggregate(rows) { var a = createAggregator(); a.add(rows); return a.finish(); }
+
+  return { aggregate: aggregate, createAggregator: createAggregator, checkColumns: checkColumns, toISO: toISO, REQUIRED: REQUIRED, OPTIONAL: OPTIONAL };
 });

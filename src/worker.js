@@ -767,6 +767,15 @@ async function handle(req, env) {
     await audit(env, real, 'calendario', `${b.date} → ${b.weight}`);
     return json({ ok: true });
   }
+  if (path === '/api/loaded-days' && method === 'GET') {
+    need(sess, 'upload');
+    let period = url.searchParams.get('period');
+    if (!isPeriod(period)) period = todayCL().slice(0, 7);
+    const pi = await periodInfo(env, period);
+    const rows = await all(env, 'SELECT date, SUM(lines) lines, SUM(net) net FROM sales_vd WHERE date BETWEEN ? AND ? GROUP BY date', pi.b.from, pi.b.to);
+    const m = new Map(rows.map((r) => [r.date, r]));
+    return json({ period, today: todayCL(), closedDate: pi.closedDate, days: pi.days.map((d) => ({ date: d.date, w: d.w, lines: m.has(d.date) ? m.get(d.date).lines : null, net: m.has(d.date) ? m.get(d.date).net : null })) });
+  }
   if (path === '/api/branding' && method === 'PUT') {
     need(sess, 'team_edit');
     const b = await body(req);

@@ -7,14 +7,52 @@
   var toDate = function (s) { return s; };
 
   // ---------- Cargar ventas (uno o varios archivos) ----------
-  function uploadView(root) {
+  function uploadView(root, hist) {
     App.clear(root);
-    root.appendChild(ui.pageHead('Administración', 'Cargar ventas', 'Sube el Excel del día, o varios Excel a la vez (por ejemplo un archivo por mes) para cargar el historial. Se leen en tu navegador y solo se envían totales.'));
+    root.appendChild(hist
+      ? ui.pageHead('Administración', 'Cargar historial de venta', 'Sube Excel o TXT (uno por mes, o varios meses por archivo) con las mismas columnas del ERP, desde enero 2025. Se leen en tu navegador y solo se envían totales; los meses ya cargados se reemplazan.')
+      : ui.pageHead('Administración', 'Cargar venta diaria', 'Sube cada día el Excel o TXT de la venta del día (o varios días juntos). Se leen en tu navegador y solo se envían totales. Para meses anteriores usa Cargar historial.'));
+    var cov = h('div');
+    if (hist) {
+      root.appendChild(cov);
+      var drawCov = function () {
+        api('GET', '/api/history').then(function (r) {
+          var have = {}; r.months.forEach(function (m) { have[m.period] = m; });
+          var cells = [], now = new Date(), endP = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+          for (var y = 2025, mo = 1; ; ) {
+            var p = y + '-' + String(mo).padStart(2, '0'), m = have[p];
+            cells.push(h('div', { class: 'cov-cell ' + (m ? 'ok' : 'miss') }, h('b', null, ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][mo - 1] + ' ' + y), h('span', null, m ? fmt.money(m.net) + ' · ' + m.days + ' días' : 'sin cargar')));
+            if (p >= endP) break; mo++; if (mo > 12) { mo = 1; y++; }
+          }
+          App.clear(cov); cov.appendChild(h('div', { class: 'card' }, h('h3', null, 'Meses cargados'), h('div', { class: 'cov-grid' }, cells)));
+        }).catch(function () { });
+      };
+      drawCov(); window.__drawCov = drawCov;
+    } else {
+      root.appendChild(cov);
+      var loaded = null;
+      var drawDays = function () {
+        api('GET', '/api/loaded-days').then(function (r) {
+          loaded = r;
+          var cells = r.days.map(function (d) {
+            var cls = d.lines != null ? 'ok' : d.w === 0 ? 'off' : d.date < r.today ? 'miss' : d.date === r.today ? 'today' : 'off';
+            var sub = d.lines != null ? fmt.money(d.net) : d.w === 0 ? 'sin venta' : d.date < r.today ? 'falta cargar' : d.date === r.today ? 'hoy' : '';
+            return h('div', { class: 'cov-cell small ' + cls }, h('b', null, fmt.wd(d.date).slice(0, 3) + ' ' + d.date.slice(8)), h('span', null, sub));
+          });
+          var nLoaded = r.days.filter(function (d) { return d.lines != null; }).length, nMiss = r.days.filter(function (d) { return d.lines == null && d.w > 0 && d.date < r.today; }).length;
+          App.clear(cov);
+          cov.appendChild(h('div', { class: 'card' }, h('h3', null, 'Venta diaria de ' + fmt.period(r.period)),
+            h('p', { class: 'muted' }, nLoaded + ' días cargados' + (nMiss ? ' · ' + nMiss + ' por cargar' : ' · al día') + '. Cada día que subes se suma al mes; si subes un día otra vez, lo reemplaza. Al empezar un mes nuevo, el anterior queda solo en el Historial.'),
+            h('div', { class: 'cov-grid days' }, cells)));
+        }).catch(function () { });
+      };
+      drawDays(); window.__drawCov = drawDays; window.__loadedDays = function () { return loaded; };
+    }
     var zone = h('div', { class: 'card dropzone', tabindex: 0 });
-    var input = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsm,.csv', multiple: true, class: 'visually-hidden', id: 'file-in' });
+    var input = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat', multiple: true, class: 'visually-hidden', id: 'file-in' });
     var out = h('div', { id: 'upload-out' });
-    zone.appendChild(h('div', null, h('h3', null, 'Arrastra aquí uno o varios Excel de venta'), h('p', { class: 'muted' }, 'o'), h('label', { class: 'btn primary', for: 'file-in' }, 'Elegir archivos'), input,
-      h('p', { class: 'cell-sub' }, 'Columnas requeridas: TIDO, NUDO, ENDO, FEEMDO, KOFULIDO, NOKOFU, VALORNETO (más NOKOEN, NOKOFM, NOKOMR, NOKORU, NOZONA). Recomendado: un archivo por mes, de a 1 a 3 meses por vez.')));
+    zone.appendChild(h('div', null, h('h3', null, 'Arrastra aquí uno o varios archivos de venta (Excel o TXT)'), h('p', { class: 'muted' }, 'o'), h('label', { class: 'btn primary', for: 'file-in' }, 'Elegir archivos'), input,
+      h('p', { class: 'cell-sub' }, 'Columnas requeridas: TIDO, NUDO, ENDO, FEEMDO, KOFULIDO, NOKOFU, VALORNETO (más NOKOEN, NOKOFM, NOKOMR, NOKORU, NOZONA). ' + (hist ? 'Recomendado: un archivo por mes, de a 1 a 3 meses por vez.' : 'Sube el día cerrado; si el día está a medias, vuelve a subirlo completo después.'))));
     root.appendChild(zone); root.appendChild(out);
     zone.addEventListener('dragover', function (e) { e.preventDefault(); zone.classList.add('over'); });
     zone.addEventListener('dragleave', function () { zone.classList.remove('over'); });
@@ -32,18 +70,32 @@
       var it = items.filter(function (x) { return x.status === 'cola'; })[0];
       if (!it) return;
       parsing = true; it.status = 'leyendo'; it.msg = 'Preparando…'; render();
-      it.file.arrayBuffer().then(function (buf) {
-        var w = new Worker('parse-worker.js');
+      var isText = /\.(txt|csv|tsv|dat|prn)$/i.test(it.file.name);
+      (isText ? Promise.resolve(null) : it.file.arrayBuffer()).then(function (buf) {
+        var w = new Worker(isText ? 'parse-text.js' : 'parse-worker.js');
         var finish = function () { w.terminate(); parsing = false; render(); parseNext(); };
         w.onmessage = function (ev) {
           var m = ev.data;
           if (m.type === 'progress') { it.msg = m.text; render(); }
-          else if (m.type === 'done') { it.result = m.result; it.partial = !!m.result.summary.last_partial; it.status = 'listo'; finish(); }
+          else if (m.type === 'done') { it.result = m.result; dailyChecks(it.result); it.partial = !!m.result.summary.last_partial; it.status = 'listo'; finish(); }
           else if (m.type === 'error') { it.status = 'error'; it.msg = m.message; finish(); }
         };
-        w.onerror = function (e) { it.status = 'error'; it.msg = e.message || 'Revisa que sea un Excel válido.'; finish(); };
-        w.postMessage({ buffer: buf }, [buf]);
+        w.onerror = function (e) { it.status = 'error'; it.msg = e.message || 'Revisa que sea un archivo válido.'; finish(); };
+        if (isText) w.postMessage({ file: it.file }); else w.postMessage({ buffer: buf }, [buf]);
       });
+    }
+
+    function dailyChecks(res) {
+      var ld = !hist && window.__loadedDays && window.__loadedDays();
+      if (!ld) return;
+      var have = ld.days.filter(function (d) { return d.lines != null; }).map(function (d) { return d.lines; }).sort(function (a, b) { return a - b; });
+      if (have.length < 3) return;
+      var med = have[Math.floor(have.length / 2)];
+      res.dates.forEach(function (d) {
+        if (d.date.slice(0, 7) === ld.period && d.lines < med * 0.35) res.warnings.push('El día ' + d.date + ' trae ' + fmt.num(d.lines) + ' líneas y lo habitual del mes es ~' + fmt.num(med) + ': revisa que el archivo esté completo.');
+      });
+      var other = res.dates.filter(function (d) { return d.date.slice(0, 7) !== ld.period; }).length;
+      if (other) res.warnings.push(other + ' días del archivo son de otro mes: quedarán guardados en el historial de ese mes.');
     }
 
     function render() {
@@ -113,7 +165,7 @@
       p.then(function () {
         publishing = false; render();
         var lastPub = queue[queue.length - 1];
-        App.toast('Ventas publicadas', 'ok');
+        App.toast('Ventas publicadas', 'ok'); if (window.__drawCov) window.__drawCov();
         out.appendChild(h('div', { class: 'card empty good' }, h('h3', null, '✔ Carga terminada'), h('p', null, queue.length + (queue.length === 1 ? ' archivo publicado.' : ' archivos publicados.')),
           h('div', { class: 'actions center' }, h('a', { class: 'btn primary', href: '#/resumen' }, 'Ver resumen'), h('a', { class: 'btn', href: '#/historial' }, 'Ver historial'), h('a', { class: 'btn', href: '#/equipo' }, 'Revisar equipo y vendedores nuevos'))));
       }).catch(function (e) { publishing = false; render(); App.toast(e.message, 'err'); });
@@ -418,5 +470,5 @@
   };
 
   App.views = App.views || {};
-  Object.assign(App.views, { upload: uploadView, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView, company: companyView });
+  Object.assign(App.views, { upload: function (r) { window.__drawCov = null; uploadView(r); }, uploadHist: function (r) { uploadView(r, true); }, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView, company: companyView });
 })(window.App);

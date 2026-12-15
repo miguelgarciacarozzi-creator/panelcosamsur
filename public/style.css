@@ -255,3 +255,12 @@ details > summary { cursor: pointer; color: var(--teal); font-weight: 600; margi
 .login-wrap .creator { text-align: center; color: #6b7c8a; }
 .login-card .brand-sub { color: #6b7c8a; margin: 2px 0 8px; }
 @media (max-width: 860px) { .brand-sub, .side-foot .creator { display: none; } }
+
+.cov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+.cov-cell { border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; font-size: 12px; border: 1px solid var(--line, #dde5ec); }
+.cov-cell b { font-size: 13px; } .cov-cell span { color: #5b6b79; }
+.cov-cell.ok { background: #e8f6ef; border-color: #b7e2cc; } .cov-cell.miss { background: #fff7ec; border-color: #f3d9b1; }
+
+.cov-grid.days { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+.cov-cell.small { padding: 6px 8px; } .cov-cell.small span { font-size: 11px; }
+.cov-cell.off { background: #f1f4f7; border-color: #e1e7ed; } .cov-cell.today { background: #eaf2ff; border-color: #b9d1f5; }
