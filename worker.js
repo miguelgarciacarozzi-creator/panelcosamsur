@@ -326,7 +326,7 @@ async function history(env, sess, url) {
   const filt = codes ? ` AND vendor_code IN ${ph(codes)}` : '';
   const fp = codes || [];
   const res = (await env.DB.batch([
-    env.DB.prepare(`SELECT substr(date,1,7) p, SUM(net) net, SUM(ncv) ncv, SUM(docs) docs, COUNT(DISTINCT date) days, MAX(date) last FROM sales_vd WHERE 1=1${filt} GROUP BY p ORDER BY p DESC LIMIT 37`).bind(...fp),
+    env.DB.prepare(`SELECT substr(date,1,7) p, SUM(net) net, SUM(ncv) ncv, SUM(docs) docs, COUNT(DISTINCT date) days, MAX(date) last FROM sales_vd WHERE 1=1${filt} GROUP BY p ORDER BY p DESC LIMIT 24`).bind(...fp),
     env.DB.prepare(`SELECT period p, SUM(amount) amount FROM metas WHERE 1=1${filt} GROUP BY period`).bind(...fp),
     codes ? env.DB.prepare(`SELECT p, COUNT(*) n FROM (SELECT substr(date,1,7) p, client_id, SUM(net) s FROM sales_cd WHERE 1=1${filt} GROUP BY p, client_id HAVING s > 0) GROUP BY p`).bind(...fp)
           : env.DB.prepare('SELECT 1 WHERE 0'),
@@ -335,20 +335,7 @@ async function history(env, sess, url) {
   const meta = new Map(res[1].map((m) => [m.p, m.amount]));
   const cli = new Map(res[2].map((m) => [m.p, m.n]));
   const lastDate = res[3][0] ? res[3][0].d : null;
-  const byP = new Map(res[0].map((m) => [m.p, m.net]));
-  const curP = lastDate ? lastDate.slice(0, 7) : null;
-  let yoySame = null;
-  if (curP && byP.has(shiftPeriod(curP, -12))) {
-    const py = shiftPeriod(curP, -12);
-    const pi = await periodInfo(env, curP);
-    const cd = pi.closedDate || lastDate;
-    const q = `SELECT SUM(net) s FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`;
-    const [a, b] = await Promise.all([first(env, q, py + '-01', py + '-' + cd.slice(8, 10), ...fp), first(env, q, curP + '-01', cd, ...fp)]);
-    yoySame = a && a.s ? { prev: a.s, cur: b ? b.s : 0, date: cd } : null;
-  }
   const months = res[0].reverse().map((m) => ({
-    yoy: byP.has(shiftPeriod(m.p, -12)) ? byP.get(shiftPeriod(m.p, -12)) : null,
-    yoySame: m.p === curP ? yoySame : undefined,
     period: m.p, net: m.net, ncv: m.ncv, docs: m.docs, days: m.days, meta: meta.get(m.p) || 0,
     avance: meta.get(m.p) ? m.net / meta.get(m.p) : null, clients: codes ? (cli.get(m.p) || 0) : null,
     current: !!lastDate && m.p === lastDate.slice(0, 7),
