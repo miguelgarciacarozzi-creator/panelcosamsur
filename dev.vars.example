@@ -1,0 +1,3 @@
+# Copia a .dev.vars para desarrollo local
+SETUP_KEY=clave-local-prueba-123
+PBKDF2_ITER=20000
