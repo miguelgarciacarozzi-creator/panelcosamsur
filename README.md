@@ -23,6 +23,14 @@ Los permisos se aplican **en el servidor** (`src/worker.js`): un vendedor que in
 
 > Si la compilación falla, abre *Despliegues → ver compilación* y revisa el último mensaje de error: casi siempre es el nombre del Worker (paso 3) o el ID de D1 (paso 2).
 
+## Novedades: historial, equipos, oportunidades y datos de la empresa
+
+- **Cargar historial**: en *Cargar ventas* puedes subir varios Excel a la vez (uno por mes, de 1 a 3 por vez). Se publican en orden de fecha y los meses antiguos no mueven el "cierre" del mes en curso. Recargar un mes lo reemplaza.
+- **Historial** (todos los roles; el vendedor ve *Mi historia*): venta mensual, mejor mes, promedio, cumplimiento de meta (carga las metas de meses pasados en *Metas*) y variación contra el mes anterior. El Resumen compara contra el mes anterior a igual fecha.
+- **Oportunidades**: clientes que compraban en los últimos 3 meses y aún no compran este mes (con filtro por ruta de hoy/mañana), clientes que compran menos de lo habitual y familias donde el vendedor pesa menos que la empresa. Necesita al menos un mes anterior cargado.
+- **Datos de la empresa** (*Gestión → Datos de la empresa*, solo desarrollador y administrativo): nombre, RUT, dirección y título del panel. Se ven en el menú y en el ingreso; «Plataforma creada por CRMC» queda fijo y discreto.
+- **Supervisores**: *Equipo comercial → Supervisores y equipos*. Cada supervisor ve solo los vendedores que le asignes.
+
 ## Puesta en marcha (orden recomendado)
 
 1. **Cargar ventas** → sube `venta_diaria_diciembre.xlsx`. El Excel se lee en el navegador (≈10 s para 56.000 líneas) y solo se envían totales; se muestra una vista previa con alertas antes de **Publicar**.

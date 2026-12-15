@@ -6,94 +6,117 @@
   var parseMoney = function (s) { var n = parseFloat(String(s).replace(/[^\d,-]/g, '').replace(',', '.')); return isFinite(n) ? Math.round(n) : 0; };
   var toDate = function (s) { return s; };
 
-  // ---------- Cargar ventas ----------
+  // ---------- Cargar ventas (uno o varios archivos) ----------
   function uploadView(root) {
     App.clear(root);
-    root.appendChild(ui.pageHead('Administración', 'Cargar ventas', 'Sube el Excel del ERP. El archivo se analiza en tu navegador; solo se envían los totales por día, vendedor y cliente.'));
+    root.appendChild(ui.pageHead('Administración', 'Cargar ventas', 'Sube el Excel del día, o varios Excel a la vez (por ejemplo un archivo por mes) para cargar el historial. Se leen en tu navegador y solo se envían totales.'));
     var zone = h('div', { class: 'card dropzone', tabindex: 0 });
-    var input = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsm,.csv', class: 'visually-hidden', id: 'file-in' });
+    var input = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsm,.csv', multiple: true, class: 'visually-hidden', id: 'file-in' });
     var out = h('div', { id: 'upload-out' });
-    zone.appendChild(h('div', null, h('h3', null, 'Arrastra aquí el Excel de venta diaria'), h('p', { class: 'muted' }, 'o'), h('label', { class: 'btn primary', for: 'file-in' }, 'Elegir archivo'), input,
-      h('p', { class: 'cell-sub' }, 'Columnas requeridas: TIDO, NUDO, ENDO, FEEMDO, KOFULIDO, NOKOFU, VALORNETO (más NOKOEN, NOKOFM, NOKOMR, NOKORU, NOZONA).')));
+    zone.appendChild(h('div', null, h('h3', null, 'Arrastra aquí uno o varios Excel de venta'), h('p', { class: 'muted' }, 'o'), h('label', { class: 'btn primary', for: 'file-in' }, 'Elegir archivos'), input,
+      h('p', { class: 'cell-sub' }, 'Columnas requeridas: TIDO, NUDO, ENDO, FEEMDO, KOFULIDO, NOKOFU, VALORNETO (más NOKOEN, NOKOFM, NOKOMR, NOKORU, NOZONA). Recomendado: un archivo por mes, de a 1 a 3 meses por vez.')));
     root.appendChild(zone); root.appendChild(out);
     zone.addEventListener('dragover', function (e) { e.preventDefault(); zone.classList.add('over'); });
     zone.addEventListener('dragleave', function () { zone.classList.remove('over'); });
-    zone.addEventListener('drop', function (e) { e.preventDefault(); zone.classList.remove('over'); if (e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]); });
-    input.addEventListener('change', function () { if (input.files[0]) handle(input.files[0]); });
+    zone.addEventListener('drop', function (e) { e.preventDefault(); zone.classList.remove('over'); addFiles(e.dataTransfer.files); });
+    input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
 
-    function handle(file) {
-      App.clear(out);
-      var status = h('div', { class: 'card loading' }, h('span', { class: 'spin' }), h('span', { id: 'parse-msg' }, 'Preparando…'));
-      out.appendChild(status);
-      file.arrayBuffer().then(function (buf) {
+    var items = [], parsing = false, publishing = false;
+
+    function addFiles(list) {
+      Array.prototype.forEach.call(list, function (f) { items.push({ file: f, status: 'cola', result: null, partial: false, msg: '' }); });
+      render(); parseNext();
+    }
+    function parseNext() {
+      if (parsing) return;
+      var it = items.filter(function (x) { return x.status === 'cola'; })[0];
+      if (!it) return;
+      parsing = true; it.status = 'leyendo'; it.msg = 'Preparando…'; render();
+      it.file.arrayBuffer().then(function (buf) {
         var w = new Worker('parse-worker.js');
+        var finish = function () { w.terminate(); parsing = false; render(); parseNext(); };
         w.onmessage = function (ev) {
           var m = ev.data;
-          if (m.type === 'progress') { var el = document.getElementById('parse-msg'); if (el) el.textContent = m.text; }
-          else if (m.type === 'done') { w.terminate(); preview(file, m.result); }
-          else if (m.type === 'error') { w.terminate(); App.clear(out).appendChild(h('div', { class: 'card empty bad' }, h('h3', null, 'No se pudo leer el archivo'), h('p', null, m.message))); }
+          if (m.type === 'progress') { it.msg = m.text; render(); }
+          else if (m.type === 'done') { it.result = m.result; it.partial = !!m.result.summary.last_partial; it.status = 'listo'; finish(); }
+          else if (m.type === 'error') { it.status = 'error'; it.msg = m.message; finish(); }
         };
-        w.onerror = function (e) { App.clear(out).appendChild(h('div', { class: 'card empty bad' }, h('h3', null, 'Error al procesar el archivo'), h('p', null, e.message || 'Revisa que sea un Excel válido.'))); };
+        w.onerror = function (e) { it.status = 'error'; it.msg = e.message || 'Revisa que sea un Excel válido.'; finish(); };
         w.postMessage({ buffer: buf }, [buf]);
       });
     }
 
-    function preview(file, r) {
+    function render() {
       App.clear(out);
-      var s = r.summary, partial = h('input', { type: 'checkbox', checked: !!s.last_partial, id: 'partial' });
-      var last = r.dates[r.dates.length - 1];
-      out.appendChild(h('section', { class: 'kpis three' },
-        h('div', { class: 'card kpi' }, h('p', { class: 'kpi-label' }, 'Venta neta del archivo'), h('p', { class: 'kpi-value' }, fmt.money(s.net_total)), h('p', { class: 'kpi-foot' }, 'Incluye ' + fmt.money(s.ncv_total) + ' en notas de crédito')),
-        h('div', { class: 'card kpi' }, h('p', { class: 'kpi-label' }, 'Líneas y días'), h('p', { class: 'kpi-value' }, fmt.num(s.used) + ' líneas'), h('p', { class: 'kpi-foot' }, r.dates.length + ' días · ' + fmt.date(r.dates[0].date) + ' a ' + fmt.date(last.date))),
-        h('div', { class: 'card kpi' }, h('p', { class: 'kpi-label' }, 'Vendedores y clientes'), h('p', { class: 'kpi-value' }, r.vendors.length + ' / ' + fmt.num(r.clients.length)), h('p', { class: 'kpi-foot' }, 'Documentos: ' + Object.keys(s.doc_types).map(function (k) { return k + ' ' + fmt.num(s.doc_types[k]); }).join(' · ')))));
-      if (r.warnings.length) out.appendChild(h('div', { class: 'card warn-box' }, h('h3', null, 'Revisa antes de publicar'), h('ul', null, r.warnings.map(function (w) { return h('li', null, w); }))));
-      out.appendChild(h('div', { class: 'card' }, h('h3', null, 'Detalle por día'),
-        h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' },
-          h('thead', null, h('tr', null, h('th', null, 'Fecha'), h('th', { class: 'num' }, 'Líneas'), h('th', { class: 'num' }, 'Venta neta'))),
-          h('tbody', null, r.dates.map(function (d) { return h('tr', null, h('td', null, fmt.wd(d.date) + ' ' + fmt.date(d.date) + (s.low_days.indexOf(d.date) >= 0 ? '  ⚠' : '')), h('td', { class: 'num' }, fmt.num(d.lines)), h('td', { class: 'num' }, fmt.money(d.net))); })))),
-        h('p', { class: 'hint' }, 'Al publicar, los días de este archivo reemplazan los que ya estaban cargados; los demás días no se tocan, por lo que puedes volver a subir el mismo archivo sin duplicar ventas.')));
-      var bar = h('div', { class: 'meter big hidden' }, h('div', { class: 'meter-fill', style: 'width:0%' }));
-      var msg = h('p', { class: 'cell-sub' });
-      var pub = h('button', { class: 'btn primary', onclick: function () { publish(); } }, 'Publicar ventas');
-      var cancel = h('button', { class: 'btn', onclick: function () { App.clear(out); input.value = ''; } }, 'Cancelar');
-      out.appendChild(h('div', { class: 'card' },
-        h('label', { class: 'check' }, partial, h('span', null, 'El último día (' + fmt.date(last.date) + ') está incompleto y se sigue vendiendo. No lo uses para calcular el ritmo ni la proyección.')),
-        h('div', { class: 'actions' }, pub, cancel), bar, msg));
+      if (!items.length) return;
+      var ready = items.filter(function (x) { return x.status === 'listo'; });
+      var list = h('div', { class: 'file-list' }, items.map(card));
+      out.appendChild(list);
+      if (ready.length || publishing) {
+        var tot = ready.reduce(function (a, x) { return a + x.result.summary.net_total; }, 0);
+        out.appendChild(h('div', { class: 'card' },
+          h('p', null, h('b', null, ready.length + (ready.length === 1 ? ' archivo listo' : ' archivos listos')), ' · ' + fmt.money(tot) + ' netos en total. Los días de cada archivo reemplazan a los ya cargados; se publican en orden de fecha.'),
+          h('div', { class: 'actions' },
+            h('button', { class: 'btn primary', disabled: publishing || !ready.length || items.some(function (x) { return x.status === 'leyendo' || x.status === 'cola'; }), onclick: publishAll }, publishing ? 'Publicando…' : 'Publicar ' + (ready.length === 1 ? 'ventas' : ready.length + ' archivos')),
+            h('button', { class: 'btn', disabled: publishing, onclick: function () { items = items.filter(function (x) { return x.status === 'publicado'; }); render(); } }, 'Limpiar'))));
+      }
+    }
 
-      function chunked(id, key, rows, size, step) {
-        var i = 0;
-        function next() {
-          if (i >= rows.length) return Promise.resolve();
-          var body = {}; body[key] = rows.slice(i, i + size); i += size;
-          return api('POST', '/api/cargas/' + id + '/chunk', body).then(function () { step(Math.min(i, rows.length)); return next(); });
-        }
-        return next();
+    function card(it) {
+      var tone = it.status === 'publicado' ? 'good' : it.status === 'error' ? 'bad' : it.status === 'listo' ? '' : 'muted';
+      var kids = [h('h3', null, it.file.name, ui.chip(it.status === 'listo' ? 'listo' : it.status === 'publicando' ? 'publicando…' : it.status, tone))];
+      if (it.status === 'leyendo' || it.status === 'publicando') kids.push(h('p', { class: 'cell-sub' }, h('span', { class: 'spin', style: 'display:inline-block;width:12px;height:12px;border-width:2px;vertical-align:-2px;margin-right:8px' }), it.msg));
+      if (it.status === 'error') kids.push(h('p', { class: 'form-err' }, it.msg));
+      if (it.status === 'publicado') kids.push(h('p', { class: 'ok-text' }, '✔ ' + it.msg));
+      if (it.result && (it.status === 'listo' || it.status === 'publicando')) {
+        var r = it.result, s = r.summary, last = r.dates[r.dates.length - 1];
+        kids.push(h('p', null, h('b', null, fmt.money(s.net_total)), ' netos · ' + fmt.num(s.used) + ' líneas · ' + r.dates.length + ' días (' + fmt.date(r.dates[0].date) + ' al ' + fmt.date(last.date) + ') · ' + r.vendors.length + ' vendedores/canales · ' + fmt.num(r.clients.length) + ' clientes · notas de crédito ' + fmt.money(s.ncv_total)));
+        if (r.warnings.length) kids.push(h('ul', { class: 'warn-text', style: 'padding-left:28px' }, r.warnings.map(function (w) { return h('li', null, w); })));
+        kids.push(h('details', null, h('summary', null, 'Ver detalle por día'), h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' },
+          h('thead', null, h('tr', null, h('th', null, 'Fecha'), h('th', { class: 'num' }, 'Líneas'), h('th', { class: 'num' }, 'Venta neta'))),
+          h('tbody', null, r.dates.map(function (d) { return h('tr', null, h('td', null, fmt.wd(d.date) + ' ' + fmt.date(d.date) + (s.low_days.indexOf(d.date) >= 0 ? '  ⚠' : '')), h('td', { class: 'num' }, fmt.num(d.lines)), h('td', { class: 'num' }, fmt.money(d.net))); }))))));
+        kids.push(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: it.partial, disabled: it.status !== 'listo', onchange: function (e) { it.partial = e.target.checked; } }),
+          h('span', null, 'El último día (' + fmt.date(last.date) + ') está incompleto: no usarlo para el ritmo ni la proyección. Solo aplica si este archivo es el más reciente.')));
       }
-      function publish() {
-        pub.disabled = cancel.disabled = true; bar.classList.remove('hidden');
-        var total = r.cd.length + r.fd.length + r.clients.length, done = 0, fill = bar.firstChild, cid;
-        var step = function (n) { fill.style.width = Math.min(100, (done + n) / total * 100) + '%'; };
-        msg.textContent = 'Enviando datos…';
-        api('POST', '/api/cargas', { filename: file.name, dates: r.dates.map(function (d) { return d.date; }), rows_src: s.rows, net_total: s.net_total, last_partial: partial.checked })
-          .then(function (c) {
-            cid = c.id;
-            return chunked(cid, 'cd', r.cd, 1500, step).then(function () { done += r.cd.length; return chunked(cid, 'fd', r.fd, 1500, step); })
-              .then(function () { done += r.fd.length; return chunked(cid, 'clients', r.clients, 1500, step); })
-              .then(function () { return api('POST', '/api/cargas/' + cid + '/chunk', { vendors: r.vendors }); });
-          })
-          .then(function () { msg.textContent = 'Publicando…'; return api('POST', '/api/cargas/' + cid + '/publish'); })
-          .then(function () {
-            App.state.period = last.date.slice(0, 7);
-            App.clear(out).appendChild(h('div', { class: 'card empty good' }, h('h3', null, '✔ Ventas publicadas'), h('p', null, fmt.num(s.used) + ' líneas · ' + fmt.money(s.net_total) + ' netos · ' + r.dates.length + ' días.'),
-              h('div', { class: 'actions center' }, h('a', { class: 'btn primary', href: '#/resumen' }, 'Ver resumen'), h('a', { class: 'btn', href: '#/equipo' }, 'Revisar equipo y vendedores nuevos'))));
-            App.toast('Ventas publicadas', 'ok');
-          })
-          .catch(function (e) {
-            if (cid) api('DELETE', '/api/cargas/' + cid).catch(function () { });
-            pub.disabled = cancel.disabled = false; bar.classList.add('hidden'); msg.textContent = '';
-            App.toast(e.message, 'err');
-          });
+      return h('div', { class: 'card file-card' }, kids);
+    }
+
+    function chunked(id, key, rows, size, step) {
+      var i = 0;
+      function next() {
+        if (i >= rows.length) return Promise.resolve();
+        var body = {}; body[key] = rows.slice(i, i + size); i += size;
+        return api('POST', '/api/cargas/' + id + '/chunk', body).then(function () { step(Math.min(i, rows.length)); return next(); });
       }
+      return next();
+    }
+    function publishOne(it) {
+      var r = it.result, s = r.summary, cid, total = r.cd.length + r.fd.length + r.clients.length, done = 0;
+      var step = function (n) { it.msg = 'Enviando datos… ' + Math.min(100, Math.round((done + n) / total * 100)) + '%'; render(); };
+      it.status = 'publicando'; step(0);
+      return api('POST', '/api/cargas', { filename: it.file.name, dates: r.dates.map(function (d) { return d.date; }), rows_src: s.rows, net_total: s.net_total, last_partial: it.partial })
+        .then(function (c) {
+          cid = c.id;
+          return chunked(cid, 'cd', r.cd, 1500, step).then(function () { done += r.cd.length; return chunked(cid, 'fd', r.fd, 1500, step); })
+            .then(function () { done += r.fd.length; return chunked(cid, 'clients', r.clients, 1500, step); })
+            .then(function () { return api('POST', '/api/cargas/' + cid + '/chunk', { vendors: r.vendors }); });
+        })
+        .then(function () { it.msg = 'Publicando…'; render(); return api('POST', '/api/cargas/' + cid + '/publish'); })
+        .then(function () { it.status = 'publicado'; it.msg = 'Publicado: ' + fmt.num(s.used) + ' líneas · ' + fmt.money(s.net_total) + ' · ' + r.dates.length + ' días'; it.result = null; })
+        .catch(function (e) { if (cid) api('DELETE', '/api/cargas/' + cid).catch(function () { }); it.status = 'error'; it.msg = e.message; throw e; });
+    }
+    function publishAll() {
+      var queue = items.filter(function (x) { return x.status === 'listo'; }).sort(function (a, b) { return a.result.dates[0].date < b.result.dates[0].date ? -1 : 1; });
+      publishing = true; render();
+      var p = Promise.resolve();
+      queue.forEach(function (it) { p = p.then(function () { return publishOne(it); }); });
+      p.then(function () {
+        publishing = false; render();
+        var lastPub = queue[queue.length - 1];
+        App.toast('Ventas publicadas', 'ok');
+        out.appendChild(h('div', { class: 'card empty good' }, h('h3', null, '✔ Carga terminada'), h('p', null, queue.length + (queue.length === 1 ? ' archivo publicado.' : ' archivos publicados.')),
+          h('div', { class: 'actions center' }, h('a', { class: 'btn primary', href: '#/resumen' }, 'Ver resumen'), h('a', { class: 'btn', href: '#/historial' }, 'Ver historial'), h('a', { class: 'btn', href: '#/equipo' }, 'Revisar equipo y vendedores nuevos'))));
+      }).catch(function (e) { publishing = false; render(); App.toast(e.message, 'err'); });
     }
   }
 
@@ -204,9 +227,9 @@
       function draw() {
         App.clear(root);
         root.appendChild(ui.pageHead('Administración', 'Equipo comercial', edit ? 'Asigna supervisores, crea usuarios y reinicia claves.' : 'Vista de solo lectura.',
-          edit ? h('button', { class: 'btn primary', onclick: newUser }, '+ Nuevo usuario') : null));
-        root.appendChild(h('div', { class: 'tabs' }, ['vendedores', 'usuarios'].map(function (k) { return h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: function () { tab = k; draw(); } }, k === 'vendedores' ? 'Vendedores y canales' : 'Usuarios y accesos'); })));
-        root.appendChild(tab === 'vendedores' ? vendorsTab() : usersTab());
+          edit ? h('button', { class: 'btn primary', onclick: function () { newUser(); } }, '+ Nuevo usuario') : null));
+        root.appendChild(h('div', { class: 'tabs' }, [['vendedores', 'Vendedores y canales'], ['supervisores', 'Supervisores y equipos'], ['usuarios', 'Usuarios y accesos']].map(function (k) { return h('button', { class: 'tab' + (tab === k[0] ? ' on' : ''), onclick: function () { tab = k[0]; draw(); } }, k[1]); })));
+        root.appendChild(tab === 'vendedores' ? vendorsTab() : tab === 'supervisores' ? supervisorsTab() : usersTab());
       }
       function reload() { api('GET', '/api/team').then(function (n) { t = n; sups = t.users.filter(function (u) { return u.role === 'supervisor' && u.active; }); draw(); }); }
       function vendorsTab() {
@@ -229,6 +252,34 @@
           h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' }, h('thead', null, h('tr', null, ['Código', 'Nombre (ERP)', 'Tipo', 'Supervisor', 'Activo', 'Acceso'].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))),
           h('p', { class: 'hint' }, 'Tipo «Canal» es para ventas que no son de un vendedor de terreno (ecommerce, oficina, etc.): suman al total de la empresa pero no entran a rankings ni concursos.'));
       }
+      function supervisorsTab() {
+        var allV = t.vendors.filter(function (v) { return v.kind === 'vendedor' && v.active; });
+        var none = allV.filter(function (v) { return !v.supervisor_id; });
+        var sections = sups.map(function (sp) {
+          var mine = allV.filter(function (v) { return v.supervisor_id === sp.id; });
+          return h('div', { class: 'sup-card' },
+            h('div', null, h('div', { class: 'cell-main' }, sp.name), h('div', { class: 'cell-sub' }, 'usuario ' + sp.username + ' · ' + mine.length + ' vendedores a cargo'),
+              mine.length ? h('div', { class: 'pill-list' }, mine.map(function (v) { return h('span', null, v.name); })) : h('p', { class: 'hint warn' }, 'Todavía no tiene vendedores asignados.')),
+            edit ? h('button', { class: 'btn', onclick: function () { pickVendors(sp, allV); } }, 'Elegir vendedores') : null);
+        });
+        return h('div', { class: 'card' },
+          h('div', { class: 'actions between' }, h('p', { class: 'muted' }, 'Cada supervisor ve solo a los vendedores que le asignes aquí. Un vendedor puede tener un solo supervisor.'),
+            edit ? h('button', { class: 'btn', onclick: function () { newUser('supervisor'); } }, '+ Nuevo supervisor') : null),
+          sups.length ? sections : h('p', { class: 'hint warn' }, 'Aún no hay supervisores. Crea el primero con «+ Nuevo supervisor».'),
+          none.length ? h('p', { class: 'hint warn' }, none.length + ' vendedores sin supervisor: ' + none.map(function (v) { return v.name; }).join(', ') + '.') : (sups.length ? h('p', { class: 'ok-text' }, '✔ Todos los vendedores tienen supervisor.') : null));
+      }
+      function pickVendors(sp, allV) {
+        var boxes = allV.map(function (v) {
+          var cb = h('input', { type: 'checkbox', checked: v.supervisor_id === sp.id, value: v.code });
+          var other = v.supervisor_id && v.supervisor_id !== sp.id ? (t.users.filter(function (u) { return u.id === v.supervisor_id; })[0] || {}).name : null;
+          return h('label', { class: 'check' }, cb, h('span', null, v.name, ' ', h('small', null, v.code + (other ? ' · hoy con ' + other : ''))));
+        });
+        var m = App.modal('Vendedores de ' + sp.name, h('div', null, h('p', { class: 'muted' }, 'Marca los vendedores que verá este supervisor. Si marcas uno que hoy tiene otro supervisor, se mueve a este.'), h('div', { class: 'pick-list' }, boxes)),
+          h('button', { class: 'btn primary', onclick: function () {
+            var codes = boxes.map(function (b) { return b.querySelector('input'); }).filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
+            api('PUT', '/api/supervisors/' + sp.id + '/vendors', { codes: codes }).then(function () { m.close(); App.toast('Equipo guardado (' + codes.length + ' vendedores)', 'ok'); reload(); }).catch(function (e) { App.toast(e.message, 'err'); });
+          } }, 'Guardar equipo'));
+      }
       function usersTab() {
         var rows = t.users.map(function (u) {
           return h('tr', null, h('td', null, u.name), h('td', { class: 'mono' }, u.username), h('td', null, App.ROLE_LABEL[u.role] + (u.vendor_code ? ' · ' + u.vendor_code : '')), h('td', null, u.active ? ui.chip('Activo', 'good') : ui.chip('Inactivo', 'muted')),
@@ -241,8 +292,8 @@
         return h('div', { class: 'card' }, h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' }, h('thead', null, h('tr', null, ['Nombre', 'Usuario', 'Rol', 'Estado', 'Último ingreso', ''].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))));
       }
       function roleOptions(cur) { var r = ['admin', 'jefe', 'supervisor', 'vendedor']; if (App.state.me.real.role === 'dev') r.unshift('dev'); return r.map(function (k) { return h('option', { value: k, selected: cur === k }, App.ROLE_LABEL[k]); }); }
-      function newUser() {
-        var name = h('input', { type: 'text' }), user = h('input', { type: 'text', placeholder: 'ej: jperez' }), role = h('select', null, roleOptions('supervisor'));
+      function newUser(presetRole) {
+        var name = h('input', { type: 'text' }), user = h('input', { type: 'text', placeholder: 'ej: jperez' }), role = h('select', null, roleOptions(typeof presetRole === 'string' ? presetRole : 'supervisor'));
         var vend = h('select', null, t.vendors.filter(function (v) { return v.kind === 'vendedor'; }).map(function (v) { return h('option', { value: v.code }, v.code + ' · ' + v.name); }));
         var vf = field('Vendedor asociado', vend); vf.classList.add('hidden');
         role.addEventListener('change', function () { vf.classList.toggle('hidden', role.value !== 'vendedor'); });
@@ -310,6 +361,27 @@
     }).catch(function (e) { ui.fail(root, e); });
   }
 
+  // ---------- Datos de la empresa ----------
+  function companyView(root) {
+    App.clear(root);
+    var b = App.state.brand || {};
+    var f = {
+      company: h('input', { type: 'text', maxlength: 80, value: b.company || '', placeholder: 'Ej. Distribuidora Costa Sur SpA' }),
+      rut: h('input', { type: 'text', maxlength: 20, value: b.rut || '', placeholder: 'Ej. 76.123.456-7' }),
+      address: h('input', { type: 'text', maxlength: 160, value: b.address || '', placeholder: 'Calle, número, ciudad' }),
+      title: h('input', { type: 'text', maxlength: 60, value: b.title || '', placeholder: 'Ej. Panel de ventas diario' }),
+    };
+    root.appendChild(ui.pageHead('Administración', 'Datos de la empresa', 'Aparecen en el menú y en la pantalla de ingreso.'));
+    root.appendChild(h('form', { class: 'card form narrow', onsubmit: function (e) {
+      e.preventDefault();
+      api('PUT', '/api/branding', { company: f.company.value, rut: f.rut.value, address: f.address.value, title: f.title.value }).then(function (nb) {
+        App.applyBrand(nb); App.toast('Datos guardados', 'ok'); location.reload();
+      }).catch(function (er) { App.toast(er.message, 'err'); });
+    } }, field('Nombre de la empresa', f.company), field('RUT', f.rut), field('Dirección', f.address), field('Título del panel', f.title),
+      h('p', { class: 'muted' }, 'La plataforma siempre muestra «Plataforma creada por CRMC» en un lugar discreto.'),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Guardar')));
+  }
+
   // ---------- Mi cuenta ----------
   function accountView(root) {
     App.clear(root);
@@ -346,5 +418,5 @@
   };
 
   App.views = App.views || {};
-  Object.assign(App.views, { upload: uploadView, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView });
+  Object.assign(App.views, { upload: uploadView, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView, company: companyView });
 })(window.App);

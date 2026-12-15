@@ -7,17 +7,32 @@
 
   var NAV = [
     { id: 'resumen', label: function (r) { return r === 'vendedor' ? 'Mi panel' : r === 'supervisor' ? 'Mi equipo' : 'Resumen'; }, view: 'dashboard', usesPeriod: true, show: function () { return true; } },
+    { id: 'oportunidades', label: function (r) { return r === 'vendedor' ? 'Mis oportunidades' : 'Oportunidades'; }, view: 'opps', usesPeriod: true, show: function () { return true; } },
+    { id: 'historial', label: function (r) { return r === 'vendedor' ? 'Mi historia' : 'Historial'; }, view: 'history', show: function () { return true; } },
     { id: 'vendedores', label: function () { return 'Vendedores'; }, view: 'vendors', usesPeriod: true, show: function (m) { return m.user.role !== 'vendedor'; } },
     { id: 'concursos', label: function () { return 'Concursos'; }, view: 'contests', show: function () { return true; } },
     { id: 'cargar', label: function () { return 'Cargar ventas'; }, view: 'upload', show: function (m) { return m.can.upload; }, group: 'Gestión' },
     { id: 'metas', label: function () { return 'Metas'; }, view: 'metas', usesPeriod: true, show: function (m) { return m.can.metas; }, group: 'Gestión' },
     { id: 'calendario', label: function () { return 'Calendario'; }, view: 'calendar', usesPeriod: true, show: function (m) { return m.can.calendar; }, group: 'Gestión' },
+    { id: 'empresa', label: function () { return 'Datos de la empresa'; }, view: 'company', show: function (m) { return m.can.team_edit; }, group: 'Gestión' },
     { id: 'equipo', label: function () { return 'Equipo comercial'; }, view: 'team', show: function (m) { return m.can.team_view; }, group: 'Gestión' },
     { id: 'publicaciones', label: function () { return 'Publicaciones'; }, view: 'cargas', show: function (m) { return m.can.upload; }, group: 'Control' },
     { id: 'auditoria', label: function () { return 'Auditoría'; }, view: 'audit', show: function (m) { return m.can.audit; }, group: 'Control' },
     { id: 'sistema', label: function () { return 'Sistema'; }, view: 'system', show: function (m) { return m.can.system; }, group: 'Control' },
     { id: 'cuenta', label: function () { return 'Mi cuenta'; }, view: 'account', show: function () { return true; }, group: 'Cuenta' },
   ];
+
+  // ---------- marca ----------
+  App.state.brand = { company: '', rut: '', address: '', title: '' };
+  function brandTitle() { return App.state.brand.title || 'Panel de ventas'; }
+  function applyBrand(b) {
+    if (b) App.state.brand = b;
+    var br = App.state.brand;
+    document.title = brandTitle() + (br.company ? ' · ' + br.company : '');
+  }
+  App.applyBrand = applyBrand;
+  function loadBrand() { return api('GET', '/api/branding').then(applyBrand).catch(function () { applyBrand(); }); }
+  function creatorTag() { return h('p', { class: 'creator' }, 'Plataforma creada por ', h('b', null, 'CRMC')); }
 
   // ---------- login ----------
   function loginScreen() {
@@ -31,9 +46,9 @@
     var form = h('form', { class: 'login-card', onsubmit: function (e) {
       e.preventDefault(); err.textContent = '';
       App.busy(btn, api('POST', '/api/login', { username: user.value, password: pass.value })).then(boot).catch(function (er) { err.textContent = er.message; });
-    } }, h('p', { class: 'brand-mini' }, 'CRMC'), h('h1', null, 'Administración comercial'), h('p', { class: 'muted' }, 'Ingresa con tu usuario y clave.'),
+    } }, App.state.brand.company ? h('p', { class: 'brand-mini' }, App.state.brand.company) : null, h('h1', null, brandTitle()), App.state.brand.rut ? h('p', { class: 'brand-sub' }, 'RUT ' + App.state.brand.rut) : null, h('p', { class: 'muted' }, 'Ingresa con tu usuario y clave.'),
       h('label', { class: 'field' }, h('span', null, 'Usuario'), user), h('label', { class: 'field' }, h('span', null, 'Clave'), pass), err, btn);
-    root.appendChild(h('main', { class: 'login-wrap' }, form));
+    root.appendChild(h('main', { class: 'login-wrap' }, form, creatorTag()));
     user.focus();
     api('GET', '/api/setup-status').then(function (s) { if (s.needsSetup) setupForm(form); }).catch(function () { });
   }
@@ -63,9 +78,9 @@
       if (n.group && n.group !== lastGroup) { nav.appendChild(h('p', { class: 'nav-group' }, n.group)); lastGroup = n.group; }
       nav.appendChild(h('a', { href: '#/' + n.id, class: 'nav-link', 'data-id': n.id }, n.label(me.user.role)));
     });
-    var side = h('aside', { class: 'sidebar' }, h('div', { class: 'brand' }, h('p', { class: 'brand-mini' }, 'CRMC'), h('p', { class: 'brand-name' }, 'Administración comercial')), nav,
+    var side = h('aside', { class: 'sidebar' }, h('div', { class: 'brand' }, App.state.brand.company ? h('p', { class: 'brand-mini' }, App.state.brand.company) : null, h('p', { class: 'brand-name' }, brandTitle()), (App.state.brand.rut || App.state.brand.address) ? h('p', { class: 'brand-sub' }, [App.state.brand.rut ? 'RUT ' + App.state.brand.rut : '', App.state.brand.address].filter(Boolean).join(' · ')) : null), nav,
       h('div', { class: 'side-foot' }, h('p', { class: 'who' }, me.user.name), h('p', { class: 'role' }, App.ROLE_LABEL[me.user.role]),
-        h('button', { class: 'btn ghost small', onclick: logout }, 'Cerrar sesión')));
+        h('button', { class: 'btn ghost small', onclick: logout }, 'Cerrar sesión'), creatorTag()));
     var sel = h('select', { id: 'period-select', 'aria-label': 'Período', onchange: function (e) { App.state.period = e.target.value; route(); } });
     var main = h('main', { class: 'main', id: 'main' },
       me.viewing_as ? h('div', { class: 'viewing' }, 'Estás viendo la plataforma como ', h('b', null, me.user.name + ' (' + App.ROLE_LABEL[me.user.role] + ')'), '  ',
@@ -92,7 +107,10 @@
     if (!view) return;
     var params = {}, fn, activeId = id;
     if (id === 'vendedor' && App.state.me.user.role !== 'vendedor') { fn = App.views.dashboard; params.vendor = param; activeId = 'vendedores'; App.state.usesPeriod = true; }
-    else if (item) { fn = App.views[item.view]; App.state.usesPeriod = !!item.usesPeriod; }
+    else if (item) {
+      fn = App.views[item.view]; App.state.usesPeriod = !!item.usesPeriod;
+      if (param && (id === 'historial' || id === 'oportunidades') && App.state.me.user.role !== 'vendedor') params.vendor = param;
+    }
     else { location.hash = '#/resumen'; return; }
     document.querySelectorAll('.nav-link').forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-id') === activeId); });
     App.updatePeriodSelect();
@@ -103,7 +121,7 @@
   function logout() { api('POST', '/api/logout', {}).then(function () { location.hash = ''; loginScreen(); }); }
 
   function boot() {
-    return api('GET', '/api/me').then(function (me) {
+    return loadBrand().then(function () { return api('GET', '/api/me'); }).then(function (me) {
       App.state.me = me; App.state.period = null;
       shell();
       route();

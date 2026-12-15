@@ -132,5 +132,56 @@ r = await dev.call('POST', '/api/cargas', { filename: 'x', dates: ['2026-12-01']
 await dev.call('POST', `/api/cargas/${r.data.id}/chunk`, { cd: [['2026-12-01', '001', 'X', 5, 0, 1, 1]] });
 r = await dev.call('POST', `/api/cargas/${r.data.id}/publish`); ok(r.status === 409, 'carga con total inconsistente rechazada');
 
+
+console.log('8) Historial, oportunidades y supervisores');
+// Meses anteriores sintéticos a partir de los datos reales (nov/oct/sep: 28 días, 85-95% de la venta, 15% de clientes sin compra)
+const shiftDate = (d, months, addDays) => { const [y, m, dd] = d.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 - months, dd + addDays)); return t.toISOString().slice(0, 10); };
+const hash = (x) => { let h = 0; for (const c of x) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 100; };
+async function uploadSynthetic(months, factor, partialLast) {
+  const mapDate = (d, addDays) => shiftDate(d, months, addDays);
+  const cd = [], fd = [];
+  for (const add of [0, 14]) {
+    for (const r of agg.cd) { if (hash(r[2] + months) < 15) continue; const cid = hash(r[2]) % 10 === 0 ? 'G' + r[2] : r[2]; cd.push([mapDate(r[0], add), r[1], cid, Math.round(r[3] * factor), 0, r[5], r[6]]); }
+    for (const r of agg.fd) fd.push([mapDate(r[0], add), r[1], r[2], r[3], Math.round(r[4] * factor)]);
+  }
+  const dates = [...new Set(cd.map((r) => r[0]))].sort();
+  const total = cd.reduce((a, r) => a + r[3], 0);
+  const c = await dev.call('POST', '/api/cargas', { filename: 'hist-' + months + '.xlsx', dates, rows_src: cd.length, net_total: total, last_partial: partialLast });
+  for (let i = 0; i < cd.length; i += CH) await dev.call('POST', `/api/cargas/${c.data.id}/chunk`, { cd: cd.slice(i, i + CH) });
+  for (let i = 0; i < fd.length; i += CH) await dev.call('POST', `/api/cargas/${c.data.id}/chunk`, { fd: fd.slice(i, i + CH) });
+  await dev.call('POST', `/api/cargas/${c.data.id}/chunk`, { clients: agg.clients.filter((c) => hash(c[0]) % 10 === 0).map((c) => ['G' + c[0], c[1], c[2], c[3]]), vendors: agg.vendors });
+  return (await dev.call('POST', `/api/cargas/${c.data.id}/publish`)).status;
+}
+ok((await uploadSynthetic(1, 0.95, true)) === 200, 'noviembre sintético cargado (con último día "parcial")');
+ok((await uploadSynthetic(2, 0.9, false)) === 200, 'octubre sintético cargado');
+ok((await uploadSynthetic(3, 0.85, false)) === 200, 'septiembre sintético cargado');
+r = await dev.call('GET', '/api/dashboard?period=2026-12');
+ok(r.data.calendar.closedDate === '2026-12-12', 'cargar meses antiguos no mueve el último día cerrado (' + r.data.calendar.closedDate + ')');
+ok(Math.round(r.data.kpis.net) === expected, 'diciembre intacto tras cargar historial');
+ok(r.data.compare && r.data.compare.prevSame > 0, 'comparativo con mes anterior: ' + JSON.stringify(r.data.compare));
+r = await dev.call('GET', '/api/history');
+ok(r.data.months.length === 4 && r.data.months[3].period === '2026-12' && r.data.months[3].current, 'historial empresa: 4 meses, diciembre en curso');
+r = await dev.call('GET', '/api/history?vendor=011');
+ok(r.data.months.length === 4 && r.data.months.every((m) => m.clients > 0), 'historial de un vendedor con clientes por mes');
+const hv = await ven.call('GET', '/api/history?vendor=010');
+ok(hv.data.scope.code === '011' && hv.data.vendors.length === 0, 'vendedor pide historial de otro y recibe solo el suyo');
+const hs = await sup.call('GET', '/api/history?vendor=011');
+ok(hs.data.months.length === 0 || hs.data.scope.type !== 'vendor' || hs.data.months.every((m) => m.net === 0), 'supervisor no ve historial de un vendedor ajeno');
+r = await ven.call('GET', '/api/opportunities?vendor=010');
+const o = r.data;
+ok(!o.needsHistory && o.noBuy.count > 0, 'oportunidades del vendedor: ' + o.noBuy.count + ' clientes sin compra, potencial ' + Math.round(o.noBuy.potential));
+ok(o.noBuy.rows.every((x) => x.vendor === 'DARIO CASTRO ORTIZ'), 'oportunidades solo de su cartera');
+ok(Array.isArray(o.mix), 'brecha de mix de familias calculada (' + o.mix.length + ')');
+console.log('   ejemplo sin compra:', JSON.stringify(o.noBuy.rows[0]));
+console.log('   mix:', JSON.stringify(o.mix.slice(0, 2)), '· declinan:', o.declining.count, o.declining.early ? '(mes temprano)' : '');
+r = await sup.call('GET', '/api/opportunities?vendor=011'); ok(r.data.empty === true, 'supervisor no ve oportunidades de vendedor ajeno');
+// asignar equipo del supervisor
+const ids = (await dev.call('GET', '/api/team')).data;
+r = await dev.call('PUT', `/api/supervisors/${supId}/vendors`, { codes: ['006', '007', '008', '009', '010'] });
+ok(r.status === 200, 'equipo del supervisor reasignado');
+r = await sup.call('GET', '/api/dashboard?period=2026-12');
+ok(r.data.vendors.length === 5 && r.data.vendors.every((v) => ['006', '007', '008', '009', '010'].includes(v.code)), 'supervisor ahora ve solo 006-010');
+r = await ven.call('PUT', `/api/supervisors/${supId}/vendors`, { codes: ['011'] }); ok(r.status === 403, 'vendedor no puede reasignar supervisores');
+
 console.log(fails ? `\n${fails} FALLAS` : '\nTodo OK');
 process.exit(fails ? 1 : 0);

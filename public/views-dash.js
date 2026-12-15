@@ -43,7 +43,8 @@
       var sc = d.scope;
       var eyebrow = self ? 'Mi panel de ventas' : me.role === 'supervisor' ? 'Panel de supervisor' : 'Centro de control';
       var title = params.vendor ? sc.label : self ? 'Hola, ' + me.name.split(' ')[0].charAt(0) + me.name.split(' ')[0].slice(1).toLowerCase() : me.role === 'supervisor' ? 'Mi equipo' : 'Resumen';
-      var back = params.vendor && !self ? h('a', { class: 'btn ghost', href: '#/vendedores' }, '← Volver a vendedores') : null;
+      var back = params.vendor && !self ? [h('a', { class: 'btn ghost', href: '#/vendedores' }, '← Volver a vendedores'),
+        h('a', { class: 'btn', href: '#/historial/' + encodeURIComponent(params.vendor) }, 'Ver historial'), h('a', { class: 'btn', href: '#/oportunidades/' + encodeURIComponent(params.vendor) }, 'Ver oportunidades')] : null;
       var sub = 'Período activo: ' + fmt.period(d.period) + (d.calendar.lastDate ? ' · Datos hasta ' + fmt.date(d.calendar.lastDate) : ' · Sin ventas cargadas');
       root.appendChild(pageHead(eyebrow, title, sub, [back, d.calendar.partialDay ? chip('Día en curso: ' + fmt.date(d.calendar.lastDate) + ' (parcial)', 'warn') : null]));
 
@@ -75,6 +76,7 @@
         h('div', null, h('b', null, fmt.num(k.clients)), ' clientes con compra'),
         h('div', null, h('b', null, fmt.num(k.docs)), ' documentos de venta'),
         h('div', null, h('b', null, fmt.money(k.ticket)), ' ticket promedio'),
+        d.compare ? h('div', null, 'vs ' + fmt.period(d.compare.prevPeriod).split(' ')[0].toLowerCase() + ' a igual fecha: ', h('b', { class: k.net >= d.compare.prevSame ? 'up-up' : 'up-down' }, (k.net >= d.compare.prevSame ? '▲ ' : '▼ ') + fmt.pct(Math.abs(k.net / (d.compare.prevSame || 1) - 1), 1)), ' (' + fmt.short(d.compare.prevSame) + ')') : null,
         h('div', null, h('b', null, fmt.money(k.ncv)), ' en notas de crédito')));
 
       root.appendChild(h('section', { class: 'grid-2' },
@@ -85,6 +87,7 @@
           h('p', { class: 'legend' }, h('i', { class: 'sw s-bar' }), 'Día cerrado', h('i', { class: 'sw s-partial' }), 'Día en curso', h('i', { class: 'sw s-avg' }), 'Promedio'),
           App.dailyChart(d))));
 
+      if (self || params.vendor) { var obox = h('div'); root.appendChild(obox); App.opportunitiesTeaser(obox, params.vendor || null); }
       if (self) { var cbox = h('div', { id: 'my-contests' }); root.appendChild(cbox); contestsInline(cbox); }
 
       if (d.supervisors && d.supervisors.length) root.appendChild(supervisorsTable(d));

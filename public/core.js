@@ -189,6 +189,29 @@ window.App = window.App || {};
     return s;
   }
 
+  // Venta por mes con marca de meta
+  function monthlyChart(months) {
+    var W = 720, H = 260, L = 52, R = 14, T = 14, B = 34, n = months.length;
+    var ymax = niceMax(Math.max.apply(null, months.map(function (m) { return Math.max(m.net, m.meta || 0); }).concat([1])) * 1.1);
+    var slot = (W - L - R) / Math.max(n, 1), bw = Math.min(54, Math.max(8, slot * 0.62));
+    var y = function (v) { return T + (H - T - B) * (1 - v / ymax); };
+    var short = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': 'Venta neta por mes y meta' });
+    for (var t = 0; t <= 4; t++) {
+      var v = ymax * t / 4;
+      s.appendChild(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' }));
+      s.appendChild(svg('text', { x: L - 8, y: y(v) + 4, class: 'axis', 'text-anchor': 'end' }, axisLabel(v)));
+    }
+    months.forEach(function (m, i) {
+      var cx = L + slot * i + slot / 2;
+      s.appendChild(svg('text', { x: cx, y: H - 12, class: 'axis', 'text-anchor': 'middle' }, short[+m.period.slice(5, 7) - 1] + (n > 12 || m.period.slice(5, 7) === '01' ? " '" + m.period.slice(2, 4) : '')));
+      s.appendChild(svg('rect', { x: cx - bw / 2, y: y(Math.max(m.net, 0)), width: bw, height: Math.max(1, (H - B) - y(Math.max(m.net, 0))), rx: 3, class: m.current ? 'bar bar-partial' : 'bar' },
+        svg('title', null, fmt.period(m.period) + ' · ' + fmt.money(m.net) + (m.meta ? ' · meta ' + fmt.money(m.meta) : '') + (m.current ? ' (mes en curso)' : ''))));
+      if (m.meta > 0) s.appendChild(svg('line', { x1: cx - bw / 2 - 5, x2: cx + bw / 2 + 5, y1: y(m.meta), y2: y(m.meta), class: 'meta-tick' }, svg('title', null, 'Meta ' + fmt.money(m.meta))));
+    });
+    return s;
+  }
+
   // Barras horizontales simples (familias, marcas, concursos)
   function hbars(rows, labelKey, valueKey, total, fmtv) {
     var max = Math.max.apply(null, rows.map(function (r) { return r[valueKey]; }).concat([1]));
@@ -208,5 +231,5 @@ window.App = window.App || {};
   function tone(ratio) { return ratio == null ? 'muted' : ratio >= 1 ? 'good' : ratio >= 0.9 ? 'warn' : 'bad'; }
 
   App.h = h; App.svg = svg; App.clear = clear; App.fmt = fmt; App.api = api; App.toast = toast; App.modal = modal; App.busy = busy;
-  App.progressChart = progressChart; App.dailyChart = dailyChart; App.hbars = hbars; App.progress = progress; App.tone = tone; App.ROLE_LABEL = ROLE_LABEL;
+  App.progressChart = progressChart; App.monthlyChart = monthlyChart; App.dailyChart = dailyChart; App.hbars = hbars; App.progress = progress; App.tone = tone; App.ROLE_LABEL = ROLE_LABEL;
 })(window.App);

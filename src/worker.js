@@ -99,6 +99,13 @@ async function getSession(env, req) {
   }
   return { real, eff, viewing: eff.id !== real.id, th };
 }
+async function getBranding(env) {
+  const rows = await all(env, "SELECT key, value FROM settings WHERE key LIKE 'brand_%'");
+  const o = { company: '', rut: '', address: '', title: '' };
+  for (const r of rows) o[r.key.slice(6)] = r.value;
+  return o;
+}
+
 function permissions(role) {
   const mgmt = role === 'dev' || role === 'admin';
   return {
@@ -165,6 +172,29 @@ async function closedThrough(env) {
   return r ? r.value : null;
 }
 
+function shiftPeriod(p, n) {
+  const d = new Date(Date.UTC(+p.slice(0, 4), +p.slice(5, 7) - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+// Calendario + último día cerrado de un período
+async function periodInfo(env, period) {
+  const b = monthBounds(period);
+  const days = await calendarFor(env, period);
+  const totalW = days.reduce((a, d) => a + d.w, 0);
+  const lastRow = await first(env, 'SELECT MAX(date) d FROM sales_vd WHERE date BETWEEN ? AND ?', b.from, b.to);
+  const lastDate = lastRow ? lastRow.d : null;
+  const ct = await closedThrough(env);
+  let closedDate = lastDate;
+  if (ct) {
+    if (ct.slice(0, 7) > period) closedDate = b.to;
+    else if (ct.slice(0, 7) === period) closedDate = ct;
+    else closedDate = lastDate;
+  }
+  if (closedDate && lastDate && closedDate > lastDate) closedDate = lastDate;
+  const closedW = closedDate ? days.filter((d) => d.date <= closedDate).reduce((a, d) => a + d.w, 0) : 0;
+  return { b, days, totalW, lastDate, closedDate, closedW };
+}
+
 function projection({ net, closedNet, meta, closedW, totalW }) {
   const remW = Math.max(0, totalW - closedW);
   const avg = closedW > 0 ? closedNet / closedW : 0;
@@ -191,21 +221,7 @@ async function dashboard(env, sess, url) {
   if (!isPeriod(period)) period = periods[0] || todayCL().slice(0, 7);
 
   const codes = await scopeCodes(env, eff, params);
-  const b = monthBounds(period);
-  const days = await calendarFor(env, period);
-  const totalW = days.reduce((a, d) => a + d.w, 0);
-
-  const lastRow = await first(env, 'SELECT MAX(date) d FROM sales_vd WHERE date BETWEEN ? AND ?', b.from, b.to);
-  const lastDate = lastRow ? lastRow.d : null;
-  const ct = await closedThrough(env);
-  let closedDate = lastDate;
-  if (ct) {
-    if (ct.slice(0, 7) > period) closedDate = b.to;
-    else if (ct.slice(0, 7) === period) closedDate = ct;
-    else closedDate = lastDate;
-  }
-  if (closedDate && lastDate && closedDate > lastDate) closedDate = lastDate;
-  const closedW = closedDate ? days.filter((d) => d.date <= closedDate).reduce((a, d) => a + d.w, 0) : 0;
+  const { b, days, totalW, lastDate, closedDate, closedW } = await periodInfo(env, period);
 
   const filt = codes ? ` AND vendor_code IN ${ph(codes)}` : '';
   const fp = codes || [];
@@ -214,10 +230,13 @@ async function dashboard(env, sess, url) {
   }
 
   const single = codes && codes.length === 1;
+  const zeroDates = JSON.stringify(days.filter((d) => d.w === 0 && closedDate && d.date <= closedDate).map((d) => d.date));
+  const prevP = shiftPeriod(period, -1), pb = monthBounds(prevP);
+  const prevTo = `${prevP}-${String(Math.min(lastDate ? +lastDate.slice(8) : 0, pb.days)).padStart(2, '0')}`;
   const stmts = [
     // 0 por vendedor
-    env.DB.prepare(`SELECT vendor_code, SUM(net) net, SUM(CASE WHEN date <= ? THEN net ELSE 0 END) closed_net, SUM(ncv) ncv, SUM(docs) docs
-                    FROM sales_vd WHERE date BETWEEN ? AND ?${filt} GROUP BY vendor_code`).bind(closedDate || '0000', b.from, b.to, ...fp),
+    env.DB.prepare(`SELECT vendor_code, SUM(net) net, SUM(CASE WHEN date <= ? AND date NOT IN (SELECT value FROM json_each(?)) THEN net ELSE 0 END) closed_net, SUM(ncv) ncv, SUM(docs) docs
+                    FROM sales_vd WHERE date BETWEEN ? AND ?${filt} GROUP BY vendor_code`).bind(closedDate || '0000', zeroDates, b.from, b.to, ...fp),
     // 1 diario
     env.DB.prepare(`SELECT date, SUM(net) net, SUM(docs) docs FROM sales_vd WHERE date BETWEEN ? AND ?${filt} GROUP BY date ORDER BY date`).bind(b.from, b.to, ...fp),
     // 2 clientes activos por vendedor
@@ -238,6 +257,9 @@ async function dashboard(env, sess, url) {
     env.DB.prepare(`SELECT v.code, v.name, v.kind, v.supervisor_id, u.name sup_name FROM vendors v LEFT JOIN users u ON u.id = v.supervisor_id WHERE v.active = 1${codes ? ` AND v.code IN ${ph(codes)}` : ''}`).bind(...fp),
     // 9 última carga
     env.DB.prepare(`SELECT id, filename, uploaded_at, uploaded_by, date_from, date_to FROM cargas WHERE status = 'publicada' ORDER BY id DESC LIMIT 1`),
+    // 10-11 mes anterior (misma fecha y total)
+    env.DB.prepare(`SELECT COALESCE(SUM(net),0) n FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`).bind(pb.from, prevTo, ...fp),
+    env.DB.prepare(`SELECT COALESCE(SUM(net),0) n FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`).bind(pb.from, pb.to, ...fp),
   ];
   const res = (await env.DB.batch(stmts)).map((r) => r.results);
 
@@ -268,7 +290,7 @@ async function dashboard(env, sess, url) {
     daily: res[1].map((d) => ({ date: d.date, net: d.net, docs: d.docs })),
     families: res[4], brands: res[5], topClients: res[6],
     lastCarga: res[9][0] || null,
-    unassigned: known.size < res[0].length,
+    compare: lastDate && res[11][0].n > 0 ? { prevPeriod: prevP, prevSame: res[10][0].n, prevTotal: res[11][0].n } : null,
   };
   if (!single && eff.role !== 'vendedor') {
     out.vendors = rows.sort((a, c) => c.net - a.net);
@@ -289,6 +311,111 @@ function scopeInfo(eff, params, vendorRow) {
   if (eff.role === 'vendedor') return { type: 'vendor', label: eff.name, code: eff.vendor_code };
   if (eff.role === 'supervisor') return { type: 'team', label: 'Mi equipo' };
   return { type: 'company', label: 'Toda la empresa' };
+}
+
+// ---------- historial ----------
+async function vendorChoices(env, eff, codes) {
+  if (eff.role === 'vendedor') return [];
+  return all(env, `SELECT code, name FROM vendors WHERE kind = 'vendedor' AND active = 1${codes ? ` AND code IN ${ph(codes)}` : ''} ORDER BY name`, ...(codes || []));
+}
+async function history(env, sess, url) {
+  const eff = sess.eff;
+  const codes = await scopeCodes(env, eff, url.searchParams);
+  const vendors = await vendorChoices(env, eff, eff.role === 'supervisor' ? await scopeCodes(env, eff, new URLSearchParams()) : null);
+  if (codes && codes.length === 0) return json({ months: [], vendors, scope: scopeInfo(eff, url.searchParams, null) });
+  const filt = codes ? ` AND vendor_code IN ${ph(codes)}` : '';
+  const fp = codes || [];
+  const res = (await env.DB.batch([
+    env.DB.prepare(`SELECT substr(date,1,7) p, SUM(net) net, SUM(ncv) ncv, SUM(docs) docs, COUNT(DISTINCT date) days, MAX(date) last FROM sales_vd WHERE 1=1${filt} GROUP BY p ORDER BY p DESC LIMIT 24`).bind(...fp),
+    env.DB.prepare(`SELECT period p, SUM(amount) amount FROM metas WHERE 1=1${filt} GROUP BY period`).bind(...fp),
+    codes ? env.DB.prepare(`SELECT p, COUNT(*) n FROM (SELECT substr(date,1,7) p, client_id, SUM(net) s FROM sales_cd WHERE 1=1${filt} GROUP BY p, client_id HAVING s > 0) GROUP BY p`).bind(...fp)
+          : env.DB.prepare('SELECT 1 WHERE 0'),
+    env.DB.prepare('SELECT MAX(date) d FROM sales_vd'),
+  ])).map((r) => r.results);
+  const meta = new Map(res[1].map((m) => [m.p, m.amount]));
+  const cli = new Map(res[2].map((m) => [m.p, m.n]));
+  const lastDate = res[3][0] ? res[3][0].d : null;
+  const months = res[0].reverse().map((m) => ({
+    period: m.p, net: m.net, ncv: m.ncv, docs: m.docs, days: m.days, meta: meta.get(m.p) || 0,
+    avance: meta.get(m.p) ? m.net / meta.get(m.p) : null, clients: codes ? (cli.get(m.p) || 0) : null,
+    current: !!lastDate && m.p === lastDate.slice(0, 7),
+  }));
+  const single = codes && codes.length === 1 ? await first(env, 'SELECT code, name FROM vendors WHERE code = ?', codes[0]) : null;
+  return json({ months, vendors, lastDate, scope: scopeInfo(eff, url.searchParams, single ? { code: single.code, name: single.name } : null) });
+}
+
+// ---------- oportunidades de venta ----------
+const noAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+async function opportunities(env, sess, url) {
+  const eff = sess.eff;
+  const params = url.searchParams;
+  const codes = await scopeCodes(env, eff, params);
+  const vendors = await vendorChoices(env, eff, eff.role === 'supervisor' ? await scopeCodes(env, eff, new URLSearchParams()) : null);
+  const scope = scopeInfo(eff, params, null);
+  if (codes && codes.length === 0) return json({ empty: true, vendors, scope });
+  const periods = (await all(env, 'SELECT DISTINCT substr(date,1,7) p FROM sales_vd ORDER BY p DESC')).map((r) => r.p);
+  let period = params.get('period');
+  if (!isPeriod(period)) period = periods[0] || todayCL().slice(0, 7);
+  const info = await periodInfo(env, period);
+  const elapsed = info.totalW > 0 ? info.closedW / info.totalW : 0;
+  const from3 = shiftPeriod(period, -3) + '-01';
+  const filt = codes ? ` AND s.vendor_code IN ${ph(codes)}` : '';
+  const fp = codes || [];
+  const hist = await first(env, 'SELECT COUNT(DISTINCT substr(date,1,7)) n FROM sales_vd WHERE date >= ? AND date < ?', from3, info.b.from);
+  const monthsAvail = hist ? hist.n : 0;
+  const dayName = (offset) => noAccent(new Date(Date.parse(todayCL() + 'T12:00:00Z') + offset * 86400000).toLocaleDateString('es-CL', { weekday: 'long', timeZone: 'UTC' }));
+  const base = { period, periods, vendors, scope, monthsAvail, elapsed, routeToday: dayName(0), routeTomorrow: dayName(1), lastDate: info.lastDate };
+  if (!monthsAvail) return json({ ...base, needsHistory: true });
+
+  const vf = filt.replace(/s\./g, '');
+  const stmts = [
+    env.DB.prepare(`SELECT s.client_id id, c.name, c.rubro, c.zona, MAX(s.vendor_code) vendor,
+        SUM(CASE WHEN s.date >= ?1 THEN s.net ELSE 0 END) cur,
+        SUM(CASE WHEN s.date < ?1 THEN s.net ELSE 0 END) prev,
+        COUNT(DISTINCT CASE WHEN s.date < ?1 AND s.net > 0 THEN substr(s.date,1,7) END) mbought,
+        MAX(CASE WHEN s.net > 0 THEN s.date END) last_buy
+      FROM sales_cd s LEFT JOIN clients c ON c.id = s.client_id
+      WHERE s.date >= ?2 AND s.date <= ?3${filt} GROUP BY s.client_id`).bind(info.b.from, from3, info.b.to, ...fp),
+    env.DB.prepare(`SELECT COALESCE(SUM(net),0) net FROM sales_vd WHERE date BETWEEN ? AND ?${vf}`).bind(info.b.from, info.b.to, ...fp),
+    env.DB.prepare(`SELECT COALESCE(SUM(amount),0) meta FROM metas WHERE period = ?${vf}`).bind(period, ...fp),
+    env.DB.prepare('SELECT code, name FROM vendors'),
+  ];
+  if (codes) {
+    stmts.push(env.DB.prepare(`SELECT family, SUM(net) net FROM sales_fd s WHERE s.date >= ? AND s.date <= ?${filt} GROUP BY family HAVING net > 0`).bind(from3, info.b.to, ...fp));
+    stmts.push(env.DB.prepare(`SELECT family, SUM(net) net FROM sales_fd WHERE date >= ? AND date <= ? AND vendor_code IN (SELECT code FROM vendors WHERE kind = 'vendedor' AND active = 1) GROUP BY family HAVING net > 0`).bind(from3, info.b.to));
+  }
+  const res = (await env.DB.batch(stmts)).map((r) => r.results);
+  const vname = new Map(res[3].map((v) => [v.code, v.name]));
+  const net = res[1][0].net, meta = res[2][0].meta;
+  const falta = meta > 0 ? Math.max(0, meta - net) : 0;
+
+  const noBuy = [], declining = [];
+  const lastTs = info.lastDate ? Date.parse(info.lastDate + 'T00:00:00Z') : null;
+  for (const r of res[0]) {
+    const prevAvg = r.prev / monthsAvail;
+    const item = { id: r.id, name: r.name || r.id, rubro: r.rubro, zona: r.zona && r.zona !== 'NaN' ? noAccent(r.zona) : '', vendor: vname.get(r.vendor) || r.vendor, last_buy: r.last_buy,
+      days_since: lastTs && r.last_buy ? Math.round((lastTs - Date.parse(r.last_buy + 'T00:00:00Z')) / 86400000) : null, monthly: prevAvg, cur: r.cur, months: r.mbought };
+    if (r.cur <= 0 && r.prev > 0 && r.mbought >= 1) noBuy.push(item);
+    else if (elapsed >= 0.3 && r.cur > 0 && prevAvg > 0 && r.cur < 0.5 * prevAvg * elapsed) { item.expected = prevAvg * elapsed; item.gap = prevAvg - r.cur / elapsed; declining.push(item); }
+  }
+  noBuy.sort((a, b) => b.monthly - a.monthly); declining.sort((a, b) => b.gap - a.gap);
+  const out = {
+    ...base, net, meta, falta,
+    noBuy: { count: noBuy.length, potential: noBuy.reduce((a, r) => a + r.monthly, 0), rows: noBuy.slice(0, 40) },
+    declining: { count: declining.length, gap: declining.reduce((a, r) => a + r.gap, 0), rows: declining.slice(0, 40), early: elapsed < 0.3 },
+  };
+  if (codes) {
+    const mine = new Map(res[4].map((r) => [r.family, r.net])), comp = new Map(res[5].map((r) => [r.family, r.net]));
+    const mineT = [...mine.values()].reduce((a, v) => a + v, 0), compT = [...comp.values()].reduce((a, v) => a + v, 0);
+    const winMonths = monthsAvail + elapsed;
+    const mix = [];
+    if (mineT > 0 && compT > 0 && winMonths > 0) for (const [fam, cn] of comp) {
+      const cs = cn / compT, ms = (mine.get(fam) || 0) / mineT;
+      if (cs >= 0.02 && ms < cs * 0.8) mix.push({ family: fam, mine: ms, company: cs, potential: (cs - ms) * mineT / winMonths });
+    }
+    out.mix = mix.sort((a, b) => b.potential - a.potential).slice(0, 6);
+  }
+  return json(out);
 }
 
 // ---------- concursos ----------
@@ -397,9 +524,10 @@ async function cargaPublish(env, sess, id) {
   const dates = (await all(env, 'SELECT DISTINCT date FROM stg_cd WHERE carga_id = ? ORDER BY date', id)).map((r) => r.date);
   const dj = JSON.stringify(dates);
   const prevCt = await closedThrough(env);
-  let ct = c.last_partial && dates.length > 1 ? dates[dates.length - 2] : dates[dates.length - 1];
-  if (c.last_partial && dates.length === 1) ct = prevCt && prevCt < dates[0] ? prevCt : null;
-  if (prevCt && ct && prevCt > ct && !c.last_partial) ct = prevCt;
+  // El "último día cerrado" solo avanza: cargar meses anteriores (historial) no lo mueve.
+  const lastD = dates[dates.length - 1];
+  let ct = null;
+  if (!prevCt || lastD >= prevCt) ct = c.last_partial ? (dates.length > 1 ? dates[dates.length - 2] : null) : lastD;
   const D = (sql, ...p) => env.DB.prepare(sql).bind(...p);
   const st = [
     D('DELETE FROM sales_cd WHERE date IN (SELECT value FROM json_each(?))', dj),
@@ -466,6 +594,9 @@ async function handle(req, env) {
   let m;
 
   if (path === '/api/health') return json({ ok: true });
+
+  // --- marca de la empresa (pública: se muestra en el login) ---
+  if (path === '/api/branding' && method === 'GET') return json(await getBranding(env));
 
   // --- instalación inicial ---
   if (path === '/api/setup-status' && method === 'GET') {
@@ -556,6 +687,8 @@ async function handle(req, env) {
   // --- paneles ---
   if (path === '/api/dashboard' && method === 'GET') return dashboard(env, sess, url);
   if (path === '/api/contests' && method === 'GET') return json({ contests: await contestsList(env, sess) });
+  if (path === '/api/history' && method === 'GET') return history(env, sess, url);
+  if (path === '/api/opportunities' && method === 'GET') return opportunities(env, sess, url);
 
   // --- concursos (edición) ---
   if (path === '/api/contests' && method === 'POST') {
@@ -634,6 +767,17 @@ async function handle(req, env) {
     await audit(env, real, 'calendario', `${b.date} → ${b.weight}`);
     return json({ ok: true });
   }
+  if (path === '/api/branding' && method === 'PUT') {
+    need(sess, 'team_edit');
+    const b = await body(req);
+    const lim = { company: 80, rut: 20, address: 160, title: 60 };
+    for (const k of Object.keys(lim)) {
+      const v = String(b[k] == null ? '' : b[k]).trim().slice(0, lim[k]);
+      await run(env, "INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", 'brand_' + k, v);
+    }
+    await audit(env, real, 'marca', 'Datos de la empresa actualizados');
+    return json(await getBranding(env));
+  }
   if (path === '/api/closed-through' && method === 'PUT') {
     need(sess, 'calendar');
     const b = await body(req);
@@ -662,6 +806,20 @@ async function handle(req, env) {
     if (!['vendedor', 'canal'].includes(b.kind)) throw new HttpError(400, 'Tipo inválido.');
     await run(env, 'UPDATE vendors SET kind = ?, supervisor_id = ?, active = ? WHERE code = ?', b.kind, sup, b.active ? 1 : 0, code);
     await audit(env, real, 'vendedor_editado', `${code} kind=${b.kind} sup=${sup} activo=${b.active ? 1 : 0}`);
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/api\/supervisors\/(\d+)\/vendors$/)) && method === 'PUT') {
+    need(sess, 'team_edit');
+    const sid = +m[1];
+    if (!(await first(env, "SELECT 1 x FROM users WHERE id = ? AND role = 'supervisor'", sid))) throw new HttpError(404, 'Supervisor no encontrado.');
+    const b = await body(req);
+    if (!Array.isArray(b.codes)) throw new HttpError(400, 'Datos inválidos.');
+    const cj = JSON.stringify(b.codes.map(String));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE vendors SET supervisor_id = NULL WHERE supervisor_id = ?').bind(sid),
+      env.DB.prepare("UPDATE vendors SET supervisor_id = ? WHERE kind = 'vendedor' AND code IN (SELECT value FROM json_each(?))").bind(sid, cj),
+    ]);
+    await audit(env, real, 'supervisor_equipo', `#${sid}: ${b.codes.length} vendedores`);
     return json({ ok: true });
   }
   if (path === '/api/users' && method === 'POST') {
