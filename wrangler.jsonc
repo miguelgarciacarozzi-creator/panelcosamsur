@@ -19,8 +19,8 @@
     {
       "binding": "DB",
       "database_name": "panel_ventas",
-      // 52a4b82a-bb4a-4ca6-81be-c25a4b9f9e93
-      "database_id": "52a4b82a-bb4a-4ca6-81be-c25a4b9f9e93"
+      // PEGA AQUÍ el ID de tu base D1 (Cloudflare → Almacenamiento y bases de datos → D1 → panel_ventas)
+      "database_id": "PEGA-AQUI-EL-ID-DE-D1"
     }
   ]
 }
