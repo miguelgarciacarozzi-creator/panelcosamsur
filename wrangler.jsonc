@@ -12,8 +12,7 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-   "PBKDF2_ITER": "25000",
-    "SETUP_KEY": "cosam2026"
+      "cosam": "cosam2026"
   },
   "d1_databases": [
     {
