@@ -191,7 +191,7 @@ window.App = window.App || {};
 
   // Venta por mes con marca de meta
   function monthlyChart(months) {
-    var W = 720, H = 260, L = 52, R = 14, T = 14, B = 34, n = months.length;
+    var W = 720, H = 260, L = 52, R = 14, T = 14, B = 46, n = months.length;
     var ymax = niceMax(Math.max.apply(null, months.map(function (m) { return Math.max(m.net, m.meta || 0); }).concat([1])) * 1.1);
     var slot = (W - L - R) / Math.max(n, 1), bw = Math.min(54, Math.max(8, slot * 0.62));
     var y = function (v) { return T + (H - T - B) * (1 - v / ymax); };
@@ -204,7 +204,8 @@ window.App = window.App || {};
     }
     months.forEach(function (m, i) {
       var cx = L + slot * i + slot / 2;
-      s.appendChild(svg('text', { x: cx, y: H - 12, class: 'axis', 'text-anchor': 'middle' }, short[+m.period.slice(5, 7) - 1] + (n > 12 || m.period.slice(5, 7) === '01' ? " '" + m.period.slice(2, 4) : '')));
+      s.appendChild(svg('text', { x: cx, y: H - 26, class: 'axis', 'text-anchor': 'middle' }, short[+m.period.slice(5, 7) - 1]));
+      if (i === 0 || m.period.slice(5, 7) === '01') s.appendChild(svg('text', { x: cx, y: H - 8, class: 'axis', 'text-anchor': 'middle' }, m.period.slice(0, 4)));
       s.appendChild(svg('rect', { x: cx - bw / 2, y: y(Math.max(m.net, 0)), width: bw, height: Math.max(1, (H - B) - y(Math.max(m.net, 0))), rx: 3, class: m.current ? 'bar bar-partial' : 'bar' },
         svg('title', null, fmt.period(m.period) + ' · ' + fmt.money(m.net) + (m.meta ? ' · meta ' + fmt.money(m.meta) : '') + (m.current ? ' (mes en curso)' : ''))));
       if (m.meta > 0) s.appendChild(svg('line', { x1: cx - bw / 2 - 5, x2: cx + bw / 2 + 5, y1: y(m.meta), y2: y(m.meta), class: 'meta-tick' }, svg('title', null, 'Meta ' + fmt.money(m.meta))));
