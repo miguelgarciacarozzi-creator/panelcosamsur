@@ -16,6 +16,52 @@
   }
   function stat(label, value, foot) { return h('div', { class: 'card kpi' }, h('p', { class: 'kpi-label' }, label), h('p', { class: 'kpi-value' }, value), foot ? h('p', { class: 'kpi-foot' }, foot) : null); }
 
+  // ---------- Comparativo año contra año ----------
+  var MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  function growth(a, b) {
+    if (!a || b == null) return h('span', { class: 'cell-sub' }, '—');
+    var d = b / a - 1;
+    return h('span', { class: d >= 0 ? 'up-up' : 'up-down' }, (d >= 0 ? '▲ ' : '▼ ') + fmt.pct(Math.abs(d), 1));
+  }
+  function yoyCard(box, params, year) {
+    var q = [];
+    if (params.vendor) q.push('vendor=' + encodeURIComponent(params.vendor));
+    if (year) q.push('year=' + year);
+    api('GET', '/api/yoy' + (q.length ? '?' + q.join('&') : '')).then(function (d) {
+      App.clear(box);
+      if (!d.rows.length || !d.years.length) return;
+      if (d.pending) setTimeout(function () { if (box.isConnected) yoyCard(box, params, d.year); }, 600);
+      var nn = function (v) { return v == null ? '…' : fmt.num(v); };
+      var sel = h('select', { class: 'inline-select', onchange: function () { yoyCard(box, params, this.value); } }, d.years.map(function (y) { return h('option', { value: y, selected: y === d.year }, y + ' vs ' + (y - 1)); }));
+      var rows = [], tot = { an: 0, bn: 0, n: 0 };
+      d.rows.forEach(function (r) {
+        if (!r.a && !r.b) return;
+        var both = r.a && r.b && !r.partial;
+        if (both) { tot.an += r.a.net; tot.bn += r.b.net; tot.n++; }
+        var vs = r.partial ? (r.same ? growth(r.same.prev, r.same.cur) : h('span', { class: 'cell-sub' }, '—')) : (r.a && r.b ? growth(r.a.net, r.b.net) : h('span', { class: 'cell-sub' }, '—'));
+        var diff = r.partial ? (r.same ? r.same.cur - r.same.prev : null) : (r.a && r.b ? r.b.net - r.a.net : null);
+        rows.push(h('tr', null,
+          h('td', null, h('div', { class: 'cell-main' }, MES[r.m - 1]), r.partial ? h('div', { class: 'cell-sub' }, 'en curso · al ' + fmt.date(r.same ? r.same.date : d.lastDate)) : null),
+          h('td', { class: 'num' }, r.a ? fmt.money(r.a.net) : '—'),
+          h('td', { class: 'num' }, r.b ? fmt.money(r.b.net) : '—'),
+          h('td', { class: 'num' }, diff == null ? '—' : (diff >= 0 ? '+' : '−') + fmt.money(Math.abs(diff))),
+          h('td', { class: 'num' }, vs),
+          h('td', { class: 'num' }, r.a ? nn(r.a.att) : '—'), h('td', { class: 'num' }, r.b ? nn(r.b.att) : '—'), h('td', { class: 'num' }, both && r.a.att != null && r.b.att != null ? growth(r.a.att, r.b.att) : '—'),
+          h('td', { class: 'num' }, r.a ? nn(r.a.buy) : '—'), h('td', { class: 'num' }, r.b ? nn(r.b.buy) : '—'), h('td', { class: 'num' }, both && r.a.buy != null && r.b.buy != null ? growth(r.a.buy, r.b.buy) : '—')));
+      });
+      if (tot.n) rows.push(h('tr', { class: 'tot' },
+        h('td', null, h('div', { class: 'cell-main' }, 'Total ' + tot.n + ' meses cerrados')),
+        h('td', { class: 'num' }, fmt.money(tot.an)), h('td', { class: 'num' }, fmt.money(tot.bn)), h('td', { class: 'num' }, (tot.bn >= tot.an ? '+' : '−') + fmt.money(Math.abs(tot.bn - tot.an))), h('td', { class: 'num' }, growth(tot.an, tot.bn)),
+        h('td', { colspan: 6 })));
+      var head1 = h('tr', null, h('th', { rowspan: 2 }, 'Mes'), h('th', { class: 'num grp', colspan: 4 }, 'Venta neta'), h('th', { class: 'num grp', colspan: 3 }, 'Clientes atendidos'), h('th', { class: 'num grp', colspan: 3 }, 'Clientes con compra'));
+      var sub = ['' + d.prev, '' + d.year, 'Diferencia', 'Crecim.', '' + d.prev, '' + d.year, 'Crecim.', '' + d.prev, '' + d.year, 'Crecim.'];
+      var head2 = h('tr', null, sub.map(function (s) { return h('th', { class: 'num' }, s); }));
+      box.appendChild(h('div', { class: 'card' }, h('div', { class: 'row-between' }, h('h3', null, 'Comparativo año contra año'), sel),
+        h('p', { class: 'muted' }, 'Atendidos: clientes con alguna venta en el mes. Con compra: clientes cuya venta neta del mes es positiva (después de devoluciones).' + (d.pending ? ' Calculando clientes de ' + d.pending + ' meses más…' : '')),
+        h('div', { class: 'table-wrap' }, h('table', { class: 'tbl yoy' }, h('thead', null, head1, head2), h('tbody', null, rows)))));
+    }).catch(function () { App.clear(box); });
+  }
+
   // ---------- Historial ----------
   function historyView(root, params) {
     ui.loading(root);
@@ -38,18 +84,17 @@
         stat('Metas cumplidas', withMeta.length ? hit + ' de ' + withMeta.length : '—', withMeta.length ? 'Meses cerrados con meta cargada' : 'No hay metas cargadas en meses anteriores')));
       root.appendChild(h('div', { class: 'card' }, h('h3', null, 'Venta neta por mes'),
         h('p', { class: 'legend' }, h('i', { class: 'sw s-bar' }), 'Mes cerrado', h('i', { class: 'sw s-partial' }), 'Mes en curso', h('i', { class: 'sw s-meta' }), 'Meta'), App.monthlyChart(ms)));
+      var ybox = h('div'); root.appendChild(ybox); yoyCard(ybox, params, null);
       var rows = ms.slice().reverse().map(function (m, i, arr) {
         var before = arr[i + 1];
         return h('tr', null, h('td', null, h('div', { class: 'cell-main' }, fmt.period(m.period)), m.current ? h('div', { class: 'cell-sub' }, 'en curso · datos al ' + fmt.date(m.current && d.lastDate)) : null),
           h('td', { class: 'num' }, fmt.money(m.net)), h('td', { class: 'num' }, m.meta ? fmt.money(m.meta) : '—'),
           h('td', { class: 'num' }, m.avance == null ? '—' : ui.chip(fmt.pct(m.avance), m.current ? 'muted' : App.tone(m.avance))),
           h('td', { class: 'num' }, m.clients == null ? '—' : fmt.num(m.clients)), h('td', { class: 'num' }, fmt.num(m.docs)), h('td', { class: 'num' }, m.days),
-          h('td', { class: 'num' }, m.current ? h('span', { class: 'cell-sub' }, 'parcial') : (before && !before.current ? varText(m.net, before.net) : '—')),
-          h('td', { class: 'num' }, m.yoy != null ? fmt.money(m.yoy) : '—'),
-          h('td', { class: 'num' }, m.current ? (m.yoySame ? h('span', null, varText(m.yoySame.cur, m.yoySame.prev), h('div', { class: 'cell-sub' }, 'al ' + fmt.date(m.yoySame.date))) : '—') : (m.yoy ? varText(m.net, m.yoy) : '—')));
+          h('td', { class: 'num' }, m.current ? h('span', { class: 'cell-sub' }, 'parcial') : (before && !before.current ? varText(m.net, before.net) : '—')));
       });
       root.appendChild(h('div', { class: 'card' }, h('h3', null, 'Detalle mensual'), h('div', { class: 'table-wrap' }, h('table', { class: 'tbl' },
-        h('thead', null, h('tr', null, ['Mes', 'Venta', 'Meta', 'Cumplimiento', 'Clientes', 'Documentos', 'Días con venta', 'vs mes anterior', 'Mismo mes año anterior', 'vs año anterior'].map(function (t, i) { return h('th', { class: i ? 'num' : '' }, t); }))), h('tbody', null, rows)))));
+        h('thead', null, h('tr', null, ['Mes', 'Venta', 'Meta', 'Cumplimiento', 'Clientes', 'Documentos', 'Días con venta', 'vs mes anterior'].map(function (t, i) { return h('th', { class: i ? 'num' : '' }, t); }))), h('tbody', null, rows)))));
       if (cur && cur.current && prev) root.appendChild(h('p', { class: 'foot-note' }, 'El mes en curso es parcial: para comparar con el mes anterior a la misma fecha usa el resumen.'));
     }).catch(function (e) { ui.fail(root, e); });
   }

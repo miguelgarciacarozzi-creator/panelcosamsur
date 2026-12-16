@@ -264,3 +264,10 @@ details > summary { cursor: pointer; color: var(--teal); font-weight: 600; margi
 .cov-grid.days { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
 .cov-cell.small { padding: 6px 8px; } .cov-cell.small span { font-size: 11px; }
 .cov-cell.off { background: #f1f4f7; border-color: #e1e7ed; } .cov-cell.today { background: #eaf2ff; border-color: #b9d1f5; }
+
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tbl.yoy th.grp { text-align: center; border-bottom: 1px solid var(--line, #dde5ec); }
+.tbl.yoy td, .tbl.yoy th { white-space: nowrap; }
+.tbl tr.tot td { font-weight: 700; border-top: 2px solid var(--line, #dde5ec); }
+
+.row-between select { width: auto; min-width: 140px; }
