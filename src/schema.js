@@ -3,7 +3,7 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  username TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('dev','admin','jefe','supervisor','vendedor')),\n  vendor_code TEXT,\n  pass_hash TEXT NOT NULL,\n  salt TEXT NOT NULL,\n  active INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  last_login TEXT\n)",
   "CREATE TABLE IF NOT EXISTS sessions (\n  token_hash TEXT PRIMARY KEY,\n  user_id INTEGER NOT NULL,\n  view_as INTEGER,\n  created_at TEXT NOT NULL,\n  expires_at INTEGER NOT NULL\n)",
   "CREATE TABLE IF NOT EXISTS login_attempts (\n  username TEXT PRIMARY KEY,\n  fails INTEGER NOT NULL DEFAULT 0,\n  locked_until INTEGER NOT NULL DEFAULT 0\n)",
-  "CREATE TABLE IF NOT EXISTS vendors (\n  code TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  kind TEXT NOT NULL DEFAULT 'vendedor' CHECK (kind IN ('vendedor','canal')),\n  supervisor_id INTEGER,\n  active INTEGER NOT NULL DEFAULT 1\n)",
+  "CREATE TABLE IF NOT EXISTS vendors (\n  code TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  kind TEXT NOT NULL DEFAULT 'vendedor' CHECK (kind IN ('vendedor','canal')),\n  supervisor_id INTEGER,\n  active INTEGER NOT NULL DEFAULT 1,\n  zone TEXT,\n  email TEXT\n)",
   "CREATE TABLE IF NOT EXISTS clients (\n  id TEXT PRIMARY KEY,\n  name TEXT,\n  rubro TEXT,\n  zona TEXT\n)",
   "CREATE TABLE IF NOT EXISTS sales_cd (\n  date TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  client_id TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  ncv REAL NOT NULL DEFAULT 0,\n  docs INTEGER NOT NULL DEFAULT 0,\n  lines INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (date, vendor_code, client_id)\n)",
   "CREATE INDEX IF NOT EXISTS idx_cd_vendor ON sales_cd (vendor_code, date)",
@@ -25,5 +25,8 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS audit (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  at TEXT NOT NULL,\n  user_id INTEGER,\n  username TEXT,\n  action TEXT NOT NULL,\n  detail TEXT\n)",
   "CREATE INDEX IF NOT EXISTS idx_audit_at ON audit (id DESC)",
   "CREATE TABLE IF NOT EXISTS client_month (\n  period TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  client_id TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (period, vendor_code, client_id)\n)",
-  "CREATE TABLE IF NOT EXISTS client_month_done (period TEXT PRIMARY KEY)"
+  "CREATE TABLE IF NOT EXISTS client_month_done (period TEXT PRIMARY KEY)",
+  "CREATE TABLE IF NOT EXISTS client_master (\n  client_id TEXT PRIMARY KEY,\n  name TEXT,\n  giro TEXT,\n  vendor_code TEXT,\n  web_vendor TEXT,\n  blocked INTEGER NOT NULL DEFAULT 0\n)",
+  "CREATE INDEX IF NOT EXISTS idx_cm_vendor ON client_master (vendor_code)",
+  "CREATE TABLE IF NOT EXISTS sales_web (\n  date TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (date, vendor_code)\n)"
 ];

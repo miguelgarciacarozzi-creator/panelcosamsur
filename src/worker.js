@@ -260,8 +260,11 @@ async function dashboard(env, sess, url) {
     // 10-11 mes anterior (misma fecha y total)
     env.DB.prepare(`SELECT COALESCE(SUM(net),0) n FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`).bind(pb.from, prevTo, ...fp),
     env.DB.prepare(`SELECT COALESCE(SUM(net),0) n FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`).bind(pb.from, pb.to, ...fp),
+    // 12 venta web atribuida a cada vendedor
+    env.DB.prepare(`SELECT vendor_code, SUM(net) net FROM sales_web WHERE date BETWEEN ? AND ?${filt} GROUP BY vendor_code`).bind(b.from, b.to, ...fp),
   ];
   const res = (await env.DB.batch(stmts)).map((r) => r.results);
+  const webBy = new Map(res[12].map((w) => [w.vendor_code, w.net]));
 
   const metaBy = new Map(res[7].map((m) => [m.vendor_code, m.amount]));
   const cliBy = new Map(res[2].map((m) => [m.vendor_code, m.n]));
@@ -272,7 +275,7 @@ async function dashboard(env, sess, url) {
   const rows = vlist.map((v) => {
     const s = salesBy.get(v.code) || { net: 0, closed_net: 0, ncv: 0, docs: 0 };
     const meta = metaBy.get(v.code) || 0;
-    return { code: v.code, name: v.name, kind: v.kind, supervisor_id: v.supervisor_id, supervisor: v.sup_name, ncv: s.ncv, docs: s.docs, clients: cliBy.get(v.code) || 0,
+    return { code: v.code, name: v.name, kind: v.kind, supervisor_id: v.supervisor_id, supervisor: v.sup_name, ncv: s.ncv, docs: s.docs, clients: cliBy.get(v.code) || 0, web: v.code === 'WEB' ? s.net : (webBy.get(v.code) || 0),
       ...projection({ net: s.net, closedNet: s.closed_net, meta, closedW, totalW }) };
   });
   // ventas de códigos que no están en la tabla de vendedores activos (p. ej. inactivos) también cuentan al total
@@ -603,6 +606,8 @@ async function cargaPublish(env, sess, id) {
     D('DELETE FROM sales_cd WHERE date IN (SELECT value FROM json_each(?))', dj),
     D('DELETE FROM sales_fd WHERE date IN (SELECT value FROM json_each(?))', dj),
     D('DELETE FROM sales_vd WHERE date IN (SELECT value FROM json_each(?))', dj),
+    D('DELETE FROM sales_web WHERE date IN (SELECT value FROM json_each(?))', dj),
+    ...remapStmts(env, 'stg', id),
     D("DELETE FROM client_month WHERE period IN (SELECT DISTINCT substr(value,1,7) FROM json_each(?))", dj),
     D("DELETE FROM client_month_done WHERE period IN (SELECT DISTINCT substr(value,1,7) FROM json_each(?))", dj),
     D(`INSERT INTO sales_cd (date,vendor_code,client_id,net,ncv,docs,lines)
@@ -613,8 +618,8 @@ async function cargaPublish(env, sess, id) {
        SELECT date,vendor_code,SUM(net),SUM(ncv),SUM(docs),SUM(lines) FROM stg_cd WHERE carga_id = ? GROUP BY date,vendor_code`, id),
     D(`INSERT INTO clients (id,name,rubro,zona) SELECT id,name,rubro,zona FROM stg_cl WHERE carga_id = ? AND true
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, rubro = excluded.rubro, zona = excluded.zona`, id),
-    D(`INSERT INTO vendors (code,name,kind) SELECT code,name,CASE WHEN code GLOB '[0-9][0-9][0-9]' THEN 'vendedor' ELSE 'canal' END FROM stg_vd WHERE carga_id = ? AND true
-       ON CONFLICT(code) DO UPDATE SET name = excluded.name`, id),
+    D(`INSERT INTO vendors (code,name,kind) SELECT code,name,CASE WHEN code GLOB '[0-9][0-9][0-9]' AND code <> '900' THEN 'vendedor' ELSE 'canal' END FROM stg_vd WHERE carga_id = ? AND true
+       ON CONFLICT(code) DO UPDATE SET name = CASE WHEN vendors.zone IS NOT NULL THEN vendors.name ELSE excluded.name END`, id),
     D("UPDATE cargas SET status = 'publicada', dates_json = ?, date_from = ?, date_to = ? WHERE id = ?", dj, dates[0], dates[dates.length - 1], id),
   ];
   if (ct) st.push(D("INSERT INTO settings (key,value) VALUES ('closed_through',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ct));
@@ -645,13 +650,116 @@ async function createUser(env, sess, b) {
   return { id: r.meta.last_row_id, username, name, role: b.role, password };
 }
 
+
+// ---------- maestra de clientes y reasignación de canales ----------
+// Una venta registrada con un código que NO es de vendedor de terreno (WEB, OFI, ADM, A02, 900…)
+// se atribuye al vendedor dueño del cliente según la maestra. La venta web se anota aparte (sales_web).
+const isReal = (v) => `(${v} GLOB '[0-9][0-9][0-9]' AND ${v} <> '900')`;
+const ownerOf = (v, cm) => `(CASE WHEN ${v} = 'WEB' AND ${cm}.web_vendor GLOB '[0-9][0-9][0-9]' AND ${cm}.web_vendor <> '900' THEN ${cm}.web_vendor ELSE ${cm}.vendor_code END)`;
+function remapStmts(env, mode, id) {
+  const D = (sql, ...p) => env.DB.prepare(sql).bind(...p);
+  const own = ownerOf('s.vendor_code', 'cm');
+  return [
+    D(`INSERT INTO sales_web (date,vendor_code,net)
+       SELECT date, ow, SUM(net) FROM (SELECT s.date date, ${own} ow, s.net net FROM stg_cd s JOIN client_master cm ON cm.client_id = s.client_id
+                                       WHERE s.carga_id = ? AND s.vendor_code = 'WEB') WHERE ${isReal('ow')} GROUP BY date, ow`, id),
+    D(`UPDATE stg_cd SET vendor_code = (SELECT ${ownerOf('stg_cd.vendor_code', 'cm')} FROM client_master cm WHERE cm.client_id = stg_cd.client_id)
+       WHERE carga_id = ? AND NOT ${isReal('vendor_code')}
+         AND EXISTS (SELECT 1 FROM client_master cm WHERE cm.client_id = stg_cd.client_id AND ${isReal(ownerOf('stg_cd.vendor_code', 'cm'))})`, id),
+  ];
+}
+async function remapPeriod(env, period) {
+  const b = monthBounds(period);
+  const D = (sql, ...p) => env.DB.prepare(sql).bind(...p);
+  const own = ownerOf('s.vendor_code', 'cm');
+  const mv = await first(env, `SELECT COUNT(*) n, COALESCE(SUM(s.net),0) net FROM sales_cd s JOIN client_master cm ON cm.client_id = s.client_id
+                               WHERE s.date BETWEEN ? AND ? AND NOT ${isReal('s.vendor_code')} AND ${isReal(own)}`, b.from, b.to);
+  if (!mv.n) return { moved: 0, net: 0 };
+  await env.DB.batch([
+    D('DELETE FROM stg_cd WHERE carga_id = -1'),
+    D(`INSERT INTO sales_web (date,vendor_code,net)
+       SELECT date, ow, SUM(net) FROM (SELECT s.date date, ${own} ow, s.net net FROM sales_cd s JOIN client_master cm ON cm.client_id = s.client_id
+                                       WHERE s.date BETWEEN ? AND ? AND s.vendor_code = 'WEB') WHERE ${isReal('ow')} GROUP BY date, ow
+       ON CONFLICT(date, vendor_code) DO UPDATE SET net = net + excluded.net`, b.from, b.to),
+    D(`INSERT INTO stg_cd (carga_id,date,vendor_code,client_id,net,ncv,docs,lines)
+       SELECT -1, s.date, ${own}, s.client_id, s.net, s.ncv, s.docs, s.lines FROM sales_cd s JOIN client_master cm ON cm.client_id = s.client_id
+       WHERE s.date BETWEEN ? AND ? AND NOT ${isReal('s.vendor_code')} AND ${isReal(own)}`, b.from, b.to),
+    D(`DELETE FROM sales_cd WHERE date BETWEEN ? AND ? AND NOT ${isReal('vendor_code')}
+       AND EXISTS (SELECT 1 FROM client_master cm WHERE cm.client_id = sales_cd.client_id AND ${isReal(ownerOf('sales_cd.vendor_code', 'cm'))})`, b.from, b.to),
+    D(`INSERT INTO sales_cd (date,vendor_code,client_id,net,ncv,docs,lines)
+       SELECT date,vendor_code,client_id,SUM(net),SUM(ncv),SUM(docs),SUM(lines) FROM stg_cd WHERE carga_id = -1 GROUP BY date,vendor_code,client_id
+       ON CONFLICT(date, vendor_code, client_id) DO UPDATE SET net = net + excluded.net, ncv = ncv + excluded.ncv, docs = docs + excluded.docs, lines = lines + excluded.lines`),
+    D('DELETE FROM sales_vd WHERE date BETWEEN ? AND ?', b.from, b.to),
+    D(`INSERT INTO sales_vd (date,vendor_code,net,ncv,docs,lines)
+       SELECT date,vendor_code,SUM(net),SUM(ncv),SUM(docs),SUM(lines) FROM sales_cd WHERE date BETWEEN ? AND ? GROUP BY date,vendor_code`, b.from, b.to),
+    D('DELETE FROM client_month WHERE period = ?', period),
+    D('DELETE FROM client_month_done WHERE period = ?', period),
+    D('DELETE FROM stg_cd WHERE carga_id = -1'),
+  ]);
+  return { moved: mv.n, net: mv.net };
+}
+
+const stripAcc = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+function userFromEmail(email, fallback) {
+  let u = String(email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30);
+  return USERNAME_RE.test(u) ? u : fallback;
+}
+async function importTeam(env, sess, b) {
+  if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, 'El archivo no trae filas.');
+  const created = [], notes = [];
+  const sups = new Map(); // nombre normalizado → id de usuario
+  for (const u of await all(env, "SELECT id, name FROM users WHERE role = 'supervisor'")) sups.set(stripAcc(u.name), u.id);
+  const ensureUser = async (name, email, role, vendor_code, fallbackUser) => {
+    if (!b.create_users) return null;
+    let username = userFromEmail(email, fallbackUser), n = 1;
+    while (await first(env, 'SELECT 1 x FROM users WHERE username = ?', username)) { n++; username = (userFromEmail(email, fallbackUser)).slice(0, 27) + n; if (n > 9) return null; }
+    const u = await createUser(env, sess, { username, name, role, vendor_code });
+    created.push({ name, username: u.username, password: u.password, role });
+    return u.id;
+  };
+  let nv = 0;
+  for (const r of b.rows) {
+    const code = String(r.code || '').trim(), name = String(r.name || '').trim().slice(0, 80);
+    if (!code || !name) continue;
+    if (/^\d{3}$/.test(code)) {
+      const active = /^(activo|si|sí|1)$/i.test(String(r.estado || 'Activo').trim()) ? 1 : 0;
+      let supId = null;
+      const sn = String(r.sup_name || '').trim();
+      if (sn) {
+        const key = stripAcc(sn);
+        if (!sups.has(key)) { const id = await ensureUser(sn, r.sup_email, 'supervisor', null, 'sup' + key.toLowerCase().replace(/[^a-z]/g, '').slice(0, 20)); if (id) sups.set(key, id); }
+        supId = sups.get(key) || null;
+        if (!supId) notes.push(`Falta el usuario del supervisor ${sn}: créalo en «Usuarios» y vuelve a importar.`);
+      }
+      await run(env, `INSERT INTO vendors (code,name,kind,supervisor_id,active,zone,email) VALUES (?,?,'vendedor',?,?,?,?)
+                      ON CONFLICT(code) DO UPDATE SET name = excluded.name, kind = 'vendedor', supervisor_id = COALESCE(excluded.supervisor_id, vendors.supervisor_id),
+                                                      active = excluded.active, zone = excluded.zone, email = excluded.email`,
+        code, name, supId, active, String(r.zone || '').trim().toUpperCase().slice(0, 20) || null, String(r.email || '').trim().slice(0, 80) || null);
+      nv++;
+      if (active && b.create_users && !(await first(env, "SELECT 1 x FROM users WHERE vendor_code = ? AND role = 'vendedor'", code))) {
+        await ensureUser(name, r.usuario || r.email, 'vendedor', code, 'v' + code);
+      }
+    } else if (/jefe|gerencia/i.test(code)) {
+      if (b.create_users && !(await first(env, 'SELECT 1 x FROM users WHERE name = ? COLLATE NOCASE', name))) await ensureUser(name, r.usuario || r.email, 'jefe', null, 'jefe' + stripAcc(name).toLowerCase().replace(/[^a-z]/g, '').slice(0, 15));
+    }
+  }
+  await audit(env, sess.real, 'equipo_importado', `${nv} vendedores · ${created.length} usuarios nuevos`);
+  return { vendors: nv, created, notes: [...new Set(notes)] };
+}
+
 // ---------- esquema: las tablas se crean solas la primera vez ----------
 let schemaReady = null;
 function ensureSchema(env) {
   if (!schemaReady) {
     schemaReady = (async () => {
-      const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_month_done'").first();
-      if (!t) await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+      const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sales_web'").first();
+      if (!t) {
+        await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+        // bases ya existentes: agregar columnas nuevas (si ya están, el error se ignora)
+        for (const col of ['zone', 'email']) {
+          try { await env.DB.prepare(`ALTER TABLE vendors ADD COLUMN ${col} TEXT`).run(); } catch (e) { /* ya existe */ }
+        }
+      }
     })().catch((e) => { schemaReady = null; throw e; });
   }
   return schemaReady;
@@ -869,10 +977,51 @@ async function handle(req, env) {
     return json({ ok: true });
   }
 
+
+  // --- maestra de clientes ---
+  if (path === '/api/master' && method === 'GET') {
+    need(sess, 'upload');
+    const tot = await first(env, 'SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN blocked = 0 THEN 1 ELSE 0 END),0) act FROM client_master');
+    const by = await all(env, `SELECT cm.vendor_code code, v.name, v.kind, COUNT(*) total, SUM(CASE WHEN cm.blocked = 0 THEN 1 ELSE 0 END) activos
+                               FROM client_master cm LEFT JOIN vendors v ON v.code = cm.vendor_code GROUP BY cm.vendor_code ORDER BY (cm.vendor_code GLOB '[0-9][0-9][0-9]' AND cm.vendor_code <> '900') DESC, cm.vendor_code`);
+    const at = await first(env, "SELECT value FROM settings WHERE key = 'master_at'");
+    return json({ total: tot.n, activos: tot.act, updated_at: at ? at.value : null, vendors: by });
+  }
+  if (path === '/api/master' && method === 'POST') {
+    need(sess, 'upload');
+    const b = await body(req);
+    if (!Array.isArray(b.rows)) throw new HttpError(400, 'Datos inválidos.');
+    const st = [];
+    if (b.reset) st.push(env.DB.prepare('DELETE FROM client_master'));
+    if (b.rows.length) st.push(env.DB.prepare(
+      `INSERT INTO client_master (client_id,name,giro,vendor_code,web_vendor,blocked)
+       SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]'), json_extract(value,'$[3]'), json_extract(value,'$[4]'), json_extract(value,'$[5]') FROM json_each(?) WHERE true
+       ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, giro = excluded.giro, vendor_code = excluded.vendor_code, web_vendor = excluded.web_vendor, blocked = excluded.blocked`).bind(JSON.stringify(b.rows)));
+    if (b.done) {
+      st.push(env.DB.prepare("INSERT INTO settings (key,value) VALUES ('master_at',?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(nowISO()));
+      st.push(env.DB.prepare("UPDATE vendors SET kind = 'canal' WHERE code = '900'"));
+    }
+    if (st.length) await env.DB.batch(st);
+    if (b.done) await audit(env, real, 'maestra_clientes', `${b.total || ''} clientes`);
+    return json({ ok: true });
+  }
+  if (path === '/api/master/remap' && method === 'POST') {
+    need(sess, 'upload');
+    const b = await body(req);
+    if (!isPeriod(b.period)) throw new HttpError(400, 'Período inválido.');
+    const r = await remapPeriod(env, b.period);
+    if (r.moved) await audit(env, real, 'ventas_reasignadas', `${b.period} · ${r.moved} registros · $${Math.round(r.net)}`);
+    return json(r);
+  }
+  if (path === '/api/team/import' && method === 'POST') {
+    need(sess, 'team_edit');
+    return json(await importTeam(env, sess, await body(req)));
+  }
+
   // --- equipo ---
   if (path === '/api/team' && method === 'GET') {
     need(sess, 'team_view');
-    const vendors = await all(env, `SELECT v.code, v.name, v.kind, v.supervisor_id, v.active, u.id user_id, u.username
+    const vendors = await all(env, `SELECT v.code, v.name, v.kind, v.supervisor_id, v.active, v.zone, v.email, u.id user_id, u.username
                                     FROM vendors v LEFT JOIN users u ON u.vendor_code = v.code AND u.role = 'vendedor' ORDER BY v.kind, v.code`);
     const users = (await all(env, 'SELECT id, username, name, role, vendor_code, active, last_login FROM users ORDER BY role, name')).map(cleanUser);
     return json({ vendors, users });
