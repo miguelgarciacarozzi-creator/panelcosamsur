@@ -754,11 +754,14 @@ function ensureSchema(env) {
     schemaReady = (async () => {
       const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sales_web'").first();
       if (!t) {
-        await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
-        // bases ya existentes: agregar columnas nuevas (si ya están, el error se ignora)
-        for (const col of ['zone', 'email']) {
-          try { await env.DB.prepare(`ALTER TABLE vendors ADD COLUMN ${col} TEXT`).run(); } catch (e) { /* ya existe */ }
-        }
+        // columnas nuevas en bases ya existentes (se consulta antes, para no depender de errores)
+        const cols = (await env.DB.prepare('PRAGMA table_info(vendors)').all()).results.map((c) => c.name);
+        if (cols.length) for (const col of ['zone', 'email']) if (!cols.includes(col)) await env.DB.prepare(`ALTER TABLE vendors ADD COLUMN ${col} TEXT`).run();
+        // una por una: si otra solicitud simultánea ya creó algo, no se cae
+        let last = null;
+        for (const st of SCHEMA) { try { await env.DB.prepare(st).run(); } catch (e) { last = e; console.error('schema:', e && e.message, st.slice(0, 80)); } }
+        const ok = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sales_web'").first();
+        if (!ok) throw last || new Error('No se pudo crear el esquema');
       }
     })().catch((e) => { schemaReady = null; throw e; });
   }
