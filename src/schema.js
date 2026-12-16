@@ -23,5 +23,7 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "CREATE TABLE IF NOT EXISTS contests (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  description TEXT,\n  metric TEXT NOT NULL CHECK (metric IN ('net','avance','clients','family','brand')),\n  filter TEXT,\n  start_date TEXT NOT NULL,\n  end_date TEXT NOT NULL,\n  target REAL,\n  prize TEXT,\n  sellers_see_ranking INTEGER NOT NULL DEFAULT 0,\n  active INTEGER NOT NULL DEFAULT 1\n)",
   "CREATE TABLE IF NOT EXISTS audit (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  at TEXT NOT NULL,\n  user_id INTEGER,\n  username TEXT,\n  action TEXT NOT NULL,\n  detail TEXT\n)",
-  "CREATE INDEX IF NOT EXISTS idx_audit_at ON audit (id DESC)"
+  "CREATE INDEX IF NOT EXISTS idx_audit_at ON audit (id DESC)",
+  "CREATE TABLE IF NOT EXISTS client_month (\n  period TEXT NOT NULL,\n  vendor_code TEXT NOT NULL,\n  client_id TEXT NOT NULL,\n  net REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (period, vendor_code, client_id)\n)",
+  "CREATE TABLE IF NOT EXISTS client_month_done (period TEXT PRIMARY KEY)"
 ];

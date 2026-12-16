@@ -357,6 +357,63 @@ async function history(env, sess, url) {
   return json({ months, vendors, lastDate, scope: scopeInfo(eff, url.searchParams, single ? { code: single.code, name: single.name } : null) });
 }
 
+// ---------- comparativo año contra año ----------
+async function ensureClientMonths(env, periods) {
+  const done = new Set((await all(env, 'SELECT period FROM client_month_done')).map((r) => r.period));
+  const todo = periods.filter((p) => !done.has(p));
+  const batch = todo.slice(0, 6);
+  for (const p of batch) {
+    const from = p + '-01', to = p + '-31';
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM client_month WHERE period = ?').bind(p),
+      env.DB.prepare('INSERT INTO client_month (period, vendor_code, client_id, net) SELECT ?, vendor_code, client_id, SUM(net) FROM sales_cd WHERE date BETWEEN ? AND ? GROUP BY vendor_code, client_id').bind(p, from, to),
+      env.DB.prepare('INSERT OR REPLACE INTO client_month_done (period) VALUES (?)').bind(p),
+    ]);
+  }
+  return todo.length - batch.length;
+}
+
+async function yoy(env, sess, url) {
+  const eff = sess.eff;
+  const codes = await scopeCodes(env, eff, url.searchParams);
+  const vendors = await vendorChoices(env, eff, eff.role === 'supervisor' ? await scopeCodes(env, eff, new URLSearchParams()) : null);
+  const scope = scopeInfo(eff, url.searchParams, null);
+  if (codes && codes.length === 0) return json({ rows: [], years: [], vendors, scope });
+  const last = await first(env, 'SELECT MAX(date) d, MIN(date) m FROM sales_vd');
+  if (!last || !last.d) return json({ rows: [], years: [], vendors, scope });
+  const maxY = +last.d.slice(0, 4), minY = +last.m.slice(0, 4);
+  const years = []; for (let y = maxY; y > minY; y--) years.push(y);
+  let year = parseInt(url.searchParams.get('year'), 10);
+  if (!years.includes(year)) year = years[0] || maxY;
+  const prev = year - 1;
+  const filt = codes ? ` AND vendor_code IN ${ph(codes)}` : '';
+  const fp = codes || [];
+  const periods = []; for (let m = 1; m <= 12; m++) { const s = String(m).padStart(2, '0'); periods.push(prev + '-' + s, year + '-' + s); }
+  const pending = await ensureClientMonths(env, periods.filter((p) => p <= last.d.slice(0, 7)));
+  const [nets, cls, days] = (await env.DB.batch([
+    env.DB.prepare(`SELECT substr(date,1,7) p, SUM(net) net FROM sales_vd WHERE date BETWEEN ? AND ?${filt} GROUP BY p`).bind(prev + '-01-01', year + '-12-31', ...fp),
+    env.DB.prepare(`SELECT period p, COUNT(*) att, SUM(CASE WHEN s > 0 THEN 1 ELSE 0 END) buy FROM (SELECT period, client_id, SUM(net) s FROM client_month WHERE period BETWEEN ? AND ?${filt} GROUP BY period, client_id) GROUP BY period`).bind(prev + '-01', year + '-12', ...fp),
+    env.DB.prepare('SELECT 1 WHERE 0'),
+  ])).map((r) => r.results);
+  const N = new Map(nets.map((r) => [r.p, r.net])), C = new Map(cls.map((r) => [r.p, r]));
+  const curP = last.d.slice(0, 7);
+  let same = null;
+  if (curP.startsWith(String(year))) {
+    const pi = await periodInfo(env, curP);
+    const cd = pi.closedDate || last.d, py = shiftPeriod(curP, -12);
+    const q = `SELECT SUM(net) s FROM sales_vd WHERE date BETWEEN ? AND ?${filt}`;
+    const [a, b] = await Promise.all([first(env, q, py + '-01', py + '-' + cd.slice(8, 10), ...fp), first(env, q, curP + '-01', cd, ...fp)]);
+    same = { date: cd, prev: a ? a.s : 0, cur: b ? b.s : 0 };
+  }
+  const rows = [];
+  for (let m = 1; m <= 12; m++) {
+    const s = String(m).padStart(2, '0'), pa = prev + '-' + s, pb = year + '-' + s;
+    const cell = (p) => N.has(p) ? { net: N.get(p), att: C.has(p) ? C.get(p).att : null, buy: C.has(p) ? C.get(p).buy : null } : null;
+    rows.push({ m, a: cell(pa), b: cell(pb), partial: pb === curP, same: pb === curP ? same : null });
+  }
+  return json({ year, prev, years, rows, pending, vendors, scope, lastDate: last.d });
+}
+
 // ---------- oportunidades de venta ----------
 const noAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 async function opportunities(env, sess, url) {
@@ -546,6 +603,8 @@ async function cargaPublish(env, sess, id) {
     D('DELETE FROM sales_cd WHERE date IN (SELECT value FROM json_each(?))', dj),
     D('DELETE FROM sales_fd WHERE date IN (SELECT value FROM json_each(?))', dj),
     D('DELETE FROM sales_vd WHERE date IN (SELECT value FROM json_each(?))', dj),
+    D("DELETE FROM client_month WHERE period IN (SELECT DISTINCT substr(value,1,7) FROM json_each(?))", dj),
+    D("DELETE FROM client_month_done WHERE period IN (SELECT DISTINCT substr(value,1,7) FROM json_each(?))", dj),
     D(`INSERT INTO sales_cd (date,vendor_code,client_id,net,ncv,docs,lines)
        SELECT date,vendor_code,client_id,SUM(net),SUM(ncv),SUM(docs),SUM(lines) FROM stg_cd WHERE carga_id = ? GROUP BY date,vendor_code,client_id`, id),
     D(`INSERT INTO sales_fd (date,vendor_code,family,brand,net)
@@ -591,7 +650,7 @@ let schemaReady = null;
 function ensureSchema(env) {
   if (!schemaReady) {
     schemaReady = (async () => {
-      const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'audit'").first();
+      const t = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_month_done'").first();
       if (!t) await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
     })().catch((e) => { schemaReady = null; throw e; });
   }
@@ -701,6 +760,7 @@ async function handle(req, env) {
   if (path === '/api/dashboard' && method === 'GET') return dashboard(env, sess, url);
   if (path === '/api/contests' && method === 'GET') return json({ contests: await contestsList(env, sess) });
   if (path === '/api/history' && method === 'GET') return history(env, sess, url);
+  if (path === '/api/yoy' && method === 'GET') return yoy(env, sess, url);
   if (path === '/api/opportunities' && method === 'GET') return opportunities(env, sess, url);
 
   // --- concursos (edición) ---
