@@ -133,22 +133,22 @@
         h('td', { class: 'num' }, fmt.money(v.net)), h('td', { class: 'num' }, v.meta ? fmt.money(v.meta) : '—'),
         h('td', { class: 'num meterc' }, v.avance == null ? '—' : h('div', { class: 'inline-meter' }, App.progress(v.avance, App.tone(v.pace)), h('span', null, fmt.pct(v.avance)))),
         h('td', { class: 'num' }, fmt.money(v.proj)), h('td', { class: 'num' }, v.projPct == null ? '—' : chip(fmt.pct(v.projPct), App.tone(v.projPct))),
-        h('td', { class: 'num' }, fmt.num(v.clients)), h('td', { class: 'num' }, v.ncv ? fmt.money(v.ncv) : '—'));
+        h('td', { class: 'num' }, fmt.num(v.clients)), h('td', { class: 'num muted' }, v.web ? fmt.money(v.web) : '—'), h('td', { class: 'num' }, v.ncv ? fmt.money(v.ncv) : '—'));
     }
     function sum(list, label) {
-      var net = 0, cn = 0, meta = 0, cl = 0, ncv = 0;
-      list.forEach(function (v) { net += v.net; cn += v.closedNet; meta += v.meta; cl += v.clients; ncv += v.ncv; });
+      var net = 0, cn = 0, meta = 0, cl = 0, ncv = 0, web = 0;
+      list.forEach(function (v) { net += v.net; cn += v.closedNet; meta += v.meta; cl += v.clients; ncv += v.ncv; web += v.web || 0; });
       var c = d.calendar, proj = c.closedW > 0 ? cn + cn / c.closedW * (c.totalW - c.closedW) : net;
       return h('tr', { class: 'total' }, h('td', null, label), h('td', { class: 'num' }, fmt.money(net)), h('td', { class: 'num' }, meta ? fmt.money(meta) : '—'), h('td', { class: 'num' }, meta ? fmt.pct(net / meta) : '—'),
-        h('td', { class: 'num' }, fmt.money(proj)), h('td', { class: 'num' }, meta ? chip(fmt.pct(proj / meta), App.tone(proj / meta)) : '—'), h('td', { class: 'num' }, fmt.num(cl)), h('td', { class: 'num' }, ncv ? fmt.money(ncv) : '—'));
+        h('td', { class: 'num' }, fmt.money(proj)), h('td', { class: 'num' }, meta ? chip(fmt.pct(proj / meta), App.tone(proj / meta)) : '—'), h('td', { class: 'num' }, fmt.num(cl)), h('td', { class: 'num' }, web ? fmt.money(web) : '—'), h('td', { class: 'num' }, ncv ? fmt.money(ncv) : '—'));
     }
-    var head = ['Vendedor', 'Venta', 'Meta', 'Avance', 'Proyección', '% proyectado', 'Clientes', 'Dev. (NC)'];
+    var head = ['Vendedor', 'Venta', 'Meta', 'Avance', 'Proyección', '% proyectado', 'Clientes', 'De ella, web', 'Dev. (NC)'];
     var withMeta = field.filter(function (v) { return v.meta > 0; });
     return h('section', { class: 'card' }, h('h3', null, self === 'supervisor' ? 'Mis vendedores' : 'Vendedores'),
       h('div', { class: 'table-wrap' }, h('table', { class: 'tbl' },
         h('thead', null, h('tr', null, head.map(function (t, i) { return h('th', { class: i ? 'num' : '' }, t); }))),
         h('tbody', null, field.map(row), field.length ? sum(field, 'Total vendedores') : null,
-          other.length ? h('tr', { class: 'sep' }, h('td', { colspan: 8 }, 'Otros canales (sin vendedor de terreno)')) : null, other.map(row)))),
+          other.length ? h('tr', { class: 'sep' }, h('td', { colspan: 9 }, 'Canales sin cliente en la maestra (no asignables a un vendedor)')) : null, other.map(row)))),
       withMeta.length < field.length && self !== 'supervisor' ? h('p', { class: 'hint warn' }, (field.length - withMeta.length) + ' vendedores no tienen meta en este período.') : null);
   }
 

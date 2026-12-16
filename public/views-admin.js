@@ -270,6 +270,115 @@
       h('button', { class: 'btn primary', onclick: function (e) { navigator.clipboard.writeText(text).then(function () { e.target.textContent = 'Copiado ✔'; }, function () { App.toast('No se pudo copiar', 'err'); }); } }, 'Copiar tabla'));
   }
 
+
+  // ---------- Cartera de clientes (maestra del ERP) ----------
+  function masterView(root) {
+    App.clear(root);
+    root.appendChild(ui.pageHead('Administración', 'Cartera de clientes', 'Sube la «Cartera de clientes» exportada del ERP (CSV). Define de qué vendedor es cada cliente: con eso la venta de WEB, OFI, ADM y otros canales pasa al vendedor dueño del cliente.'));
+    var box = h('div'), up = h('div');
+    root.appendChild(up); root.appendChild(box);
+
+    function draw() {
+      api('GET', '/api/master').then(function (m) {
+        App.clear(box);
+        if (!m.total) { box.appendChild(h('div', { class: 'card' }, h('p', { class: 'hint warn' }, 'Todavía no hay maestra cargada: las ventas de canales siguen apareciendo como «Otros canales».'))); return; }
+        var real = m.vendors.filter(function (v) { return /^\d{3}$/.test(v.code) && v.code !== '900'; });
+        var other = m.vendors.filter(function (v) { return real.indexOf(v) < 0; });
+        var sumR = real.reduce(function (a, v) { return a + v.total; }, 0);
+        box.appendChild(h('div', { class: 'card' },
+          h('h3', null, 'Maestra vigente'),
+          h('p', null, fmt.num(m.total) + ' clientes (' + fmt.num(m.activos) + ' no bloqueados) · ' + fmt.num(sumR) + ' con vendedor de terreno · actualizada ' + (m.updated_at ? fmt.dt(m.updated_at) : '—')),
+          h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: function (e) { applyAll(e.target); } }, 'Reasignar ventas ya cargadas'),
+            h('span', { class: 'hint' }, 'Mueve al vendedor correcto la venta de canales de todos los meses cargados (se puede repetir sin problema).')),
+          h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' },
+            h('thead', null, h('tr', null, ['Vendedor', 'Código', 'Clientes en cartera', 'No bloqueados'].map(function (x, i) { return h('th', { class: i > 1 ? 'num' : '' }, x); }))),
+            h('tbody', null, real.map(function (v) { return h('tr', null, h('td', null, v.name || '—'), h('td', { class: 'mono' }, v.code), h('td', { class: 'num' }, fmt.num(v.total)), h('td', { class: 'num' }, fmt.num(v.activos))); }),
+              other.length ? h('tr', { class: 'sep' }, h('td', { colspan: 4 }, 'Sin vendedor de terreno')) : null,
+              other.map(function (v) { return h('tr', null, h('td', null, v.name || (v.code === '900' ? 'Clientes inactivos / sin vendedor' : '—')), h('td', { class: 'mono' }, v.code || '—'), h('td', { class: 'num' }, fmt.num(v.total)), h('td', { class: 'num' }, fmt.num(v.activos))); })))),
+          h('p', { class: 'hint' }, 'El código 900 agrupa clientes inactivos: su venta no se traspasa a ningún vendedor.')));
+      }).catch(function (e) { App.toast(e.message, 'err'); });
+    }
+
+    function applyAll(btn) {
+      btn.disabled = true;
+      var status = h('p', { class: 'hint' }, 'Buscando meses cargados…');
+      box.insertBefore(status, box.firstChild);
+      api('GET', '/api/history').then(function (r) {
+        var periods = r.months.map(function (x) { return x.period; }).sort(), i = 0, moved = 0, net = 0;
+        (function next() {
+          if (i >= periods.length) { status.textContent = 'Listo: ' + fmt.num(moved) + ' registros pasaron a su vendedor (' + fmt.money(net) + ').'; btn.disabled = false; return; }
+          status.textContent = 'Reasignando ' + periods[i] + ' (' + (i + 1) + ' de ' + periods.length + ')…';
+          api('POST', '/api/master/remap', { period: periods[i] }).then(function (x) { moved += x.moved; net += x.net; i++; next(); })
+            .catch(function (e) { status.textContent = 'Error en ' + periods[i] + ': ' + e.message; btn.disabled = false; });
+        })();
+      }).catch(function (e) { status.textContent = e.message; btn.disabled = false; });
+    }
+
+    var status = h('p', { class: 'hint' });
+    var file = h('input', { type: 'file', accept: '.csv,.txt,.tsv', class: 'visually-hidden', id: 'master-in', onchange: function () { if (file.files[0]) start(file.files[0]); } });
+    up.appendChild(h('div', { class: 'card' }, h('h3', null, 'Subir cartera de clientes'), h('label', { class: 'btn primary', for: 'master-in' }, 'Elegir archivo CSV'), file, status));
+
+    function start(f) {
+      status.className = 'hint'; status.textContent = 'Leyendo ' + f.name + '…';
+      f.arrayBuffer().then(function (buffer) {
+        var w = new Worker('parse-master.js');
+        w.onmessage = function (ev) {
+          var d = ev.data;
+          if (d.type === 'progress') status.textContent = d.text;
+          else if (d.type === 'error') { status.className = 'hint warn'; status.textContent = d.message; w.terminate(); }
+          else if (d.type === 'done') { w.terminate(); send(d.result); }
+        };
+        w.postMessage({ buffer: buffer }, [buffer]);
+      });
+    }
+    function send(r) {
+      var rows = r.rows, i = 0, size = 1500;
+      (function next() {
+        var part = rows.slice(i, i + size), last = i + size >= rows.length;
+        status.textContent = 'Enviando clientes… ' + Math.min(i + size, rows.length) + ' de ' + rows.length;
+        api('POST', '/api/master', { reset: i === 0, rows: part, done: last, total: rows.length }).then(function () {
+          i += size;
+          if (!last) return next();
+          status.className = 'hint ok-text';
+          status.textContent = '✔ Maestra cargada: ' + fmt.num(rows.length) + ' clientes (' + fmt.num(r.withOwner) + ' con vendedor de terreno). Ahora pulsa «Reasignar ventas ya cargadas».';
+          draw();
+        }).catch(function (e) { status.className = 'hint warn'; status.textContent = e.message; });
+      })();
+    }
+    draw();
+  }
+
+  // ---------- Importar equipo comercial ----------
+  function importTeamModal(done) {
+    var status = h('p', { class: 'hint' }), create = h('input', { type: 'checkbox', checked: true });
+    var file = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsm', class: 'visually-hidden', id: 'team-in', onchange: function () { status.textContent = file.files[0] ? file.files[0].name : ''; } });
+    var btn = h('button', { class: 'btn primary', onclick: function () {
+      if (!file.files[0]) { App.toast('Elige la plantilla de equipo comercial', 'err'); return; }
+      btn.disabled = true; status.textContent = 'Leyendo plantilla…';
+      file.files[0].arrayBuffer().then(function (buffer) {
+        var w = new Worker('parse-team.js');
+        w.onmessage = function (ev) {
+          var d = ev.data; w.terminate();
+          if (d.type === 'error') { status.className = 'hint warn'; status.textContent = d.message; btn.disabled = false; return; }
+          status.textContent = 'Importando ' + d.result.rows.length + ' filas…';
+          api('POST', '/api/team/import', { rows: d.result.rows, create_users: create.checked }).then(function (r) {
+            m.close();
+            if (r.created.length) credentialsModal('Equipo importado: accesos creados', r.created);
+            else App.toast('Equipo importado: ' + r.vendors + ' vendedores', 'ok');
+            if (r.notes && r.notes.length) App.toast(r.notes[0], 'err');
+            done();
+          }).catch(function (e) { status.className = 'hint warn'; status.textContent = e.message; btn.disabled = false; });
+        };
+        w.postMessage({ buffer: buffer }, [buffer]);
+      });
+    } }, 'Importar');
+    var m = App.modal('Importar equipo comercial', h('div', null,
+      h('p', { class: 'muted' }, 'Sube la plantilla EQUIPO_COMERCIAL (Excel). Se actualizan nombre, zona, supervisor y estado de cada vendedor.'),
+      h('div', { class: 'field' }, h('label', { class: 'btn', for: 'team-in' }, 'Elegir plantilla Excel'), file),
+      h('label', { class: 'check' }, create, h('span', null, 'Crear usuarios que falten (supervisores, jefe y vendedores) con clave temporal')),
+      status), btn);
+  }
+
   function teamView(root) {
     ui.loading(root);
     var tab = 'vendedores';
@@ -279,7 +388,7 @@
       function draw() {
         App.clear(root);
         root.appendChild(ui.pageHead('Administración', 'Equipo comercial', edit ? 'Asigna supervisores, crea usuarios y reinicia claves.' : 'Vista de solo lectura.',
-          edit ? h('button', { class: 'btn primary', onclick: function () { newUser(); } }, '+ Nuevo usuario') : null));
+          edit ? h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: function () { importTeamModal(reload); } }, 'Importar equipo (Excel)'), h('button', { class: 'btn primary', onclick: function () { newUser(); } }, '+ Nuevo usuario')) : null));
         root.appendChild(h('div', { class: 'tabs' }, [['vendedores', 'Vendedores y canales'], ['supervisores', 'Supervisores y equipos'], ['usuarios', 'Usuarios y accesos']].map(function (k) { return h('button', { class: 'tab' + (tab === k[0] ? ' on' : ''), onclick: function () { tab = k[0]; draw(); } }, k[1]); })));
         root.appendChild(tab === 'vendedores' ? vendorsTab() : tab === 'supervisores' ? supervisorsTab() : usersTab());
       }
@@ -292,7 +401,7 @@
           var act = h('input', { type: 'checkbox', checked: !!v.active, disabled: !edit, 'aria-label': 'Activo' });
           var save = function () { api('PUT', '/api/vendors/' + encodeURIComponent(v.code), { kind: kind.value, supervisor_id: sup.value || null, active: act.checked }).then(function () { App.toast('Guardado', 'ok'); reload(); }).catch(function (e) { App.toast(e.message, 'err'); }); };
           [kind, sup, act].forEach(function (el) { el.addEventListener('change', save); });
-          return h('tr', null, h('td', { class: 'mono' }, v.code), h('td', null, v.name), h('td', null, kind), h('td', null, sup), h('td', null, act),
+          return h('tr', null, h('td', { class: 'mono' }, v.code), h('td', null, v.name), h('td', null, v.zone || '—'), h('td', null, kind), h('td', null, sup), h('td', null, act),
             h('td', null, v.username ? h('span', { class: 'mono' }, v.username) : (edit && v.kind === 'vendedor' ? h('button', { class: 'btn small', onclick: function () {
               api('POST', '/api/users', { username: 'v' + v.code.toLowerCase(), name: v.name, role: 'vendedor', vendor_code: v.code }).then(function (u) { credentialsModal('Usuario creado', [u]); reload(); }).catch(function (e) { App.toast(e.message, 'err'); });
             } }, 'Crear acceso') : h('span', { class: 'muted' }, '—'))));
@@ -301,7 +410,7 @@
           edit && pending ? h('div', { class: 'actions between' }, h('p', { class: 'hint warn' }, pending + ' vendedores no tienen acceso todavía.'), h('button', { class: 'btn', onclick: function (e) {
             App.busy(e.target, api('POST', '/api/users/bulk-vendors')).then(function (r) { credentialsModal('Accesos creados para vendedores', r.created); reload(); }).catch(function (er) { App.toast(er.message, 'err'); });
           } }, 'Crear accesos para todos')) : null,
-          h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' }, h('thead', null, h('tr', null, ['Código', 'Nombre (ERP)', 'Tipo', 'Supervisor', 'Activo', 'Acceso'].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))),
+          h('div', { class: 'table-wrap' }, h('table', { class: 'tbl compact' }, h('thead', null, h('tr', null, ['Código', 'Nombre', 'Zona', 'Tipo', 'Supervisor', 'Activo', 'Acceso'].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))),
           h('p', { class: 'hint' }, 'Tipo «Canal» es para ventas que no son de un vendedor de terreno (ecommerce, oficina, etc.): suman al total de la empresa pero no entran a rankings ni concursos.'));
       }
       function supervisorsTab() {
@@ -470,5 +579,5 @@
   };
 
   App.views = App.views || {};
-  Object.assign(App.views, { upload: function (r) { window.__drawCov = null; uploadView(r); }, uploadHist: function (r) { uploadView(r, true); }, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView, company: companyView });
+  Object.assign(App.views, { master: masterView, upload: function (r) { window.__drawCov = null; uploadView(r); }, uploadHist: function (r) { uploadView(r, true); }, metas: metasView, calendar: calendarView, team: teamView, cargas: cargasView, audit: auditView, system: systemView, account: accountView, company: companyView });
 })(window.App);

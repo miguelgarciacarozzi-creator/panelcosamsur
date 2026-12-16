@@ -15,6 +15,7 @@
     { id: 'cargar-historial', label: function () { return 'Cargar historial'; }, view: 'uploadHist', show: function (m) { return m.can.upload; }, group: 'Gestión' },
     { id: 'metas', label: function () { return 'Metas'; }, view: 'metas', usesPeriod: true, show: function (m) { return m.can.metas; }, group: 'Gestión' },
     { id: 'calendario', label: function () { return 'Calendario'; }, view: 'calendar', usesPeriod: true, show: function (m) { return m.can.calendar; }, group: 'Gestión' },
+    { id: 'cartera', label: function () { return 'Cartera de clientes'; }, view: 'master', show: function (m) { return m.can.upload; }, group: 'Gestión' },
     { id: 'empresa', label: function () { return 'Datos de la empresa'; }, view: 'company', show: function (m) { return m.can.team_edit; }, group: 'Gestión' },
     { id: 'equipo', label: function () { return 'Equipo comercial'; }, view: 'team', show: function (m) { return m.can.team_view; }, group: 'Gestión' },
     { id: 'publicaciones', label: function () { return 'Publicaciones'; }, view: 'cargas', show: function (m) { return m.can.upload; }, group: 'Control' },
